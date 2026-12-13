@@ -33,4 +33,5 @@ Server URL: `https://api.fluence.dev/mcp` (Streamable HTTP authenticated via the
 ## Cloud Agents workflow
 
 - Requires Cloud Agents connected once in `https://console.fluence.ai` (`managed_service_not_connected` returns `connectUrl`).
+- Prompts sent via `agents_create` and `agents_send` execute in remote Cloud Agent VMs hosted on Fluence Cloud (run by Fluence Labs), where the configured AI model on Fluence Inference (run by Fluence Labs) writes the agent response.
 - Scopes: `agents:read` (`agents_list`, `agents_get`, `agents_messages`, `agents_log`, `agents_events`, `agents_list_presets`, `agents_list_environments`), `agents:run` (`agents_create`, `agents_send`, `agents_interrupt`, `agents_stop`), `agents:write` (preset mutations).
