@@ -31,8 +31,8 @@ jobs:
             aarch64|arm64) ASSET="mcp-publisher_linux_arm64.tar.gz" ;;
             *) echo "Unsupported arch: $ARCH" >&2; exit 1 ;;
           esac
-          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.27/${ASSET}" | tar -xz -C /usr/local/bin mcp-publisher
-          mcp-publisher --version
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.27/${ASSET}" | tar -xz -C "$RUNNER_TEMP" mcp-publisher && echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/mcp-publisher" --version
       - name: Authenticate via GitHub OIDC and publish servers
         run: |
           set -euo pipefail
