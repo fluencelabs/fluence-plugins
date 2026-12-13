@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "fluence",
+  "version": "0.1.0",
+  "description": "Connect Claude to Fluence Cloud compute (CPU VMs, GPU Cloud, Cloud Agents) and Fluence Inference (web search, Markdown docs reader, support).",
+  "author": {
+    "name": "Fluence Labs",
+    "url": "https://fluence.network"
+  },
+  "homepage": "https://fluence.dev/docs/build_with_ai/mcp",
+  "repository": "https://github.com/fluencelabs/fluence-plugins",
+  "license": "MIT",
+  "keywords": [
+    "fluence",
+    "cloud",
+    "gpu",
+    "vm",
+    "inference",
+    "web-search",
+    "mcp"
+  ],
+  "userConfig": {
+    "fluence_cloud_api_key": {
+      "type": "string",
+      "title": "Fluence Cloud API Key",
+      "description": "API key from console.fluence.ai for CPU VMs, GPU Cloud, and Cloud Agents.",
+      "sensitive": true
+    },
+    "fluence_inference_api_key": {
+      "type": "string",
+      "title": "Fluence Inference API Key",
+      "description": "API key from inference.fluence.cloud for web search, Markdown docs reader, and support.",
+      "sensitive": true
+    }
+  }
+}
