@@ -2,8 +2,8 @@
 
 Connects Claude to Fluence's two remote Streamable HTTP MCP servers:
 
-- **Fluence Cloud MCP (`https://api.fluence.dev/mcp`)** — CPU virtual machines, disks, VPCs, GPU Cloud instances and persistent volumes, and Cloud Agents.
-- **Fluence Inference MCP (`https://api.fluence.cloud/mcp`)** — `read_url_markdown` (free documentation reader), `web_search` (live web search), and Fluence Inference support tickets.
+- **Fluence Cloud MCP** (<https://api.fluence.dev/mcp>) — CPU virtual machines, disks, VPCs, GPU Cloud instances and persistent volumes, and Cloud Agents.
+- **Fluence Inference MCP** (<https://api.fluence.cloud/mcp>) — `read_url_markdown` (free Markdown page reader), `web_search` (live web search), and Fluence Inference account tickets.
 
 ## Configuration
 
@@ -20,6 +20,7 @@ When installing or enabling the plugin in Claude, provide one or both keys in th
 ## Links
 
 - Documentation: <https://fluence.dev/docs/build_with_ai/mcp>
+- Support: <https://github.com/fluencelabs/fluence-plugins/issues>
 - Privacy Policy: <https://fluence.network/privacy-policy>
 - Terms of Use: <https://fluence.network/terms-of-use>
 
