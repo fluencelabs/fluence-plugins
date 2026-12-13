@@ -16,8 +16,8 @@ Inference API Base URL: `https://api.fluence.cloud/v1` (`/v1/chat/completions`, 
 | `web_search` | `inference` | Token-billed (`perplexity/sonar`) | Live web search for current SDKs, API docs, and facts (`query`, `max_results` 1..10). Honors key rate limits and ZDR settings. |
 | `list_support_tickets` | `account:read` | Free | List `open` or `closed` Fluence Inference support tickets (50 per page). |
 | `read_support_ticket` | `account:read` | Free | Read latest 100 messages and any proposed account actions (`confirm_url` confirmed by owner in console). |
-| `create_support_ticket` | `account:write` | Free | Open a support ticket (pass optional UUID `ticket_id` for retry idempotency; waits up to 50s for initial reply). |
-| `reply_to_support_ticket` | `account:write` | Free | Reply to an open ticket (pass optional UUID `message_id` for retry idempotency). |
+| `create_support_ticket` | `account:write` | Free | Open a support ticket (include optional UUID `ticket_id` for retry idempotency; waits up to 50s for initial reply). |
+| `reply_to_support_ticket` | `account:write` | Free | Reply to an open ticket (include optional UUID `message_id` for retry idempotency). |
 
 ## Tool selection rules
 
