@@ -1,0 +1,54 @@
+# Fluence Plugins & MCP Servers
+
+Unified plugin bundle, Official MCP Registry manifests, and Zed extension for Fluence's two production MCP servers:
+
+- **Fluence Cloud MCP (`https://api.fluence.dev/mcp`)** — CPU virtual machines, disks, VPCs, GPU Cloud instances and persistent volumes, and Cloud Agents (`X-API-KEY` header).
+- **Fluence Inference MCP (`https://api.fluence.cloud/mcp`)** — `read_url_markdown` (free documentation reader), `web_search` (live web search), and Fluence Inference support tickets (`Authorization: Bearer` header).
+
+## Prerequisite
+
+Export your Fluence API key in the environment that launches your coding client:
+
+```bash
+export FLUENCE_API_KEY="your_fluence_api_key"
+```
+
+- Cloud compute API keys (`fl_v1_...`): <https://console.fluence.ai>
+- Inference API keys: <https://inference.fluence.cloud/r/6xvt5mm99b>
+
+## Install
+
+### Claude Code
+
+```bash
+/plugin marketplace add fluencelabs/fluence-plugins
+/plugin install fluence@fluence
+```
+
+### OpenAI Codex
+
+Add the marketplace repository or install `fluence` from the Codex plugin directory, with `FLUENCE_API_KEY` set in your login shell environment.
+
+### OpenCode 2.2.5+
+
+```bash
+npx opencode-fluence prices
+npx opencode-fluence install --mcp
+```
+
+### Zed
+
+Install **Fluence MCP** (`mcp-server-fluence`) from Zed Extensions (or `zed: install dev extension` pointing at `./zed`) and set `fluence_api_key` under `context_servers.fluence-cloud.settings` and/or `context_servers.fluence-inference.settings`.
+
+## Repository layout
+
+- `.claude-plugin/` — Claude Code plugin and marketplace manifests
+- `.codex-plugin/` & `.agents/plugins/` — OpenAI Codex plugin and marketplace manifests
+- `.mcp.json` — Remote Streamable HTTP MCP entries for `fluence-cloud` and `fluence-inference`
+- `skills/` — `fluence-cloud` and `fluence-inference` operational skills
+- `mcp-registry/` — Schema-validated `server.json` manifests for `registry.modelcontextprotocol.io`
+- `zed/` — `mcp-server-fluence` Zed MCP context-server extension (`zed_extension_api` 0.7)
+
+## License
+
+MIT

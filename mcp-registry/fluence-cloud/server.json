@@ -1,0 +1,31 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "ai.fluence/fluence-cloud",
+  "title": "Fluence Cloud",
+  "description": "Provision and manage Fluence CPU VMs, GPU Cloud instances and volumes, and Cloud Agents.",
+  "version": "1.0.0",
+  "websiteUrl": "https://fluence.dev/docs/build_with_ai/mcp",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://api.fluence.dev/mcp",
+      "headers": [
+        {
+          "name": "X-API-KEY",
+          "description": "Fluence API key (starts with fl_v1_) from https://console.fluence.ai",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ],
+  "icons": [
+    {
+      "src": "https://inference.fluence.cloud/brand/fluence-profile.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "1200x1200"
+      ]
+    }
+  ]
+}

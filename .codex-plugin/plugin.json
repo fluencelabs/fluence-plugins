@@ -1,0 +1,47 @@
+{
+  "name": "fluence",
+  "version": "0.1.0",
+  "description": "Fluence Cloud compute (CPU VMs, GPU Cloud, Cloud Agents) and Fluence Inference (web search, Markdown docs reader, support) MCP integration and skills.",
+  "author": {
+    "name": "Fluence Labs",
+    "url": "https://fluence.network"
+  },
+  "homepage": "https://fluence.dev/docs/build_with_ai/mcp",
+  "repository": "https://github.com/fluencelabs/fluence-plugins",
+  "license": "MIT",
+  "keywords": [
+    "fluence",
+    "gpu",
+    "cloud",
+    "vm",
+    "inference",
+    "mcp",
+    "web-search",
+    "cloud-agents"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Fluence",
+    "shortDescription": "CPU VMs, GPU Cloud, Cloud Agents, and web search",
+    "longDescription": "Provision and inspect Fluence CPU VMs, GPU Cloud instances and persistent volumes, and Cloud Agents via api.fluence.dev/mcp, plus search the live web, read documentation as Markdown, and manage support tickets via api.fluence.cloud/mcp.",
+    "developerName": "Fluence Labs",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://fluence.network",
+    "privacyPolicyURL": "https://fluence.network/privacy-policy",
+    "termsOfServiceURL": "https://fluence.network/terms-of-use",
+    "defaultPrompt": [
+      "List available GPU Cloud offers with at least 48 GiB VRAM",
+      "List my running Fluence VMs and Cloud Agents",
+      "Read a documentation URL as clean Markdown"
+    ],
+    "composerIcon": "./assets/fluence-symbol.svg",
+    "logo": "./assets/fluence-icon.png",
+    "screenshots": [],
+    "brandColor": "#0F172A"
+  }
+}

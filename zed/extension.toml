@@ -1,0 +1,13 @@
+id = "mcp-server-fluence"
+name = "Fluence MCP"
+description = "Fluence Cloud (CPU VMs, GPU Cloud, Cloud Agents) and Fluence Inference (web search, Markdown docs reader, support) MCP context servers."
+version = "0.1.0"
+schema_version = 1
+authors = ["Fluence Labs <support@fluence.network>"]
+repository = "https://github.com/fluencelabs/fluence-plugins"
+
+[context_servers.fluence-cloud]
+name = "Fluence Cloud MCP"
+
+[context_servers.fluence-inference]
+name = "Fluence Inference MCP"

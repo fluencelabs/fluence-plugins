@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "fluence-cloud": {
+      "type": "http",
+      "url": "https://api.fluence.dev/mcp",
+      "headers": {
+        "X-API-KEY": "${FLUENCE_API_KEY}"
+      },
+      "env_http_headers": {
+        "X-API-KEY": "FLUENCE_API_KEY"
+      }
+    },
+    "fluence-inference": {
+      "type": "http",
+      "url": "https://api.fluence.cloud/mcp",
+      "headers": {
+        "Authorization": "Bearer ${FLUENCE_API_KEY}"
+      },
+      "bearer_token_env_var": "FLUENCE_API_KEY"
+    }
+  }
+}

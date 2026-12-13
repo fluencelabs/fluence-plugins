@@ -1,0 +1,37 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "cloud.fluence/fluence-inference",
+  "title": "Fluence Inference",
+  "description": "Live web search, clean Markdown documentation reader, and Fluence Inference support tickets.",
+  "version": "1.0.0",
+  "websiteUrl": "https://inference.fluence.cloud/docs#mcp",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://api.fluence.cloud/mcp",
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Bearer token using your Fluence Inference API key",
+          "value": "Bearer {fluence_api_key}",
+          "variables": {
+            "fluence_api_key": {
+              "description": "Fluence Inference API key from https://inference.fluence.cloud/r/6xvt5mm99b",
+              "isRequired": true,
+              "isSecret": true
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "icons": [
+    {
+      "src": "https://inference.fluence.cloud/brand/fluence-profile.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "1200x1200"
+      ]
+    }
+  ]
+}

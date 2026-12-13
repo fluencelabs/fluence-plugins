@@ -1,0 +1,4 @@
+{
+  // Fluence Cloud API key (fl_v1_...) from https://console.fluence.ai
+  "fluence_api_key": "YOUR_FLUENCE_API_KEY"
+}

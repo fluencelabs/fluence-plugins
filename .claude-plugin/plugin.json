@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "fluence",
+  "version": "0.1.0",
+  "description": "Connect coding agents to Fluence Cloud compute (CPU VMs, GPU Cloud, Cloud Agents) and Fluence Inference (web search, Markdown docs reader, support).",
+  "author": {
+    "name": "Fluence Labs",
+    "url": "https://fluence.network"
+  },
+  "homepage": "https://fluence.dev/docs/build_with_ai/mcp",
+  "privacyPolicyUrl": "https://fluence.network/privacy-policy",
+  "license": "MIT"
+}
