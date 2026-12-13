@@ -1,0 +1,41 @@
+name: Publish MCP Registry
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "mcp-registry/**"
+      - ".github/workflows/publish-mcp-registry.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-mcp-registry
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: fluence-2-eco
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install mcp-publisher
+        run: |
+          set -euo pipefail
+          ARCH="$(uname -m)"
+          case "$ARCH" in
+            x86_64|amd64) ASSET="mcp-publisher_linux_amd64.tar.gz" ;;
+            aarch64|arm64) ASSET="mcp-publisher_linux_arm64.tar.gz" ;;
+            *) echo "Unsupported arch: $ARCH" >&2; exit 1 ;;
+          esac
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.27/${ASSET}" | tar -xz -C /usr/local/bin mcp-publisher
+          mcp-publisher --version
+      - name: Authenticate via GitHub OIDC and publish servers
+        run: |
+          set -euo pipefail
+          mcp-publisher login github-oidc
+          mcp-publisher publish --skip-existing mcp-registry/fluence-cloud/server.github.json
+          mcp-publisher publish --skip-existing mcp-registry/fluence-inference/server.github.json
