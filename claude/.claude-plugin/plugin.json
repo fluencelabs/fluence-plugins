@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "fluence",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Connect Claude to Fluence Cloud (VMs, GPUs, Cloud Agents) and Fluence Inference (web search, Markdown docs, support). Another AI model writes answers for web_search (Perplexity Sonar via Fluence Inference, run by Fluence Labs) and Cloud Agents (models on Fluence Inference, run by Fluence Labs).",
   "author": {
     "name": "Fluence Labs",
