@@ -1,0 +1,324 @@
+export const DEFAULT_BASE_URL: string;
+export const FLUENCE_SIGNUP_URL: string;
+export const FLUENCE_INIT_CMD: string;
+export const PERIOD_KEYS: readonly ["all", "30d", "7d", "today"];
+export type PeriodKey = (typeof PERIOD_KEYS)[number];
+
+export const EXCLUDED_EXTERNAL_PROVIDERS: Set<string>;
+export const OAUTH_THREAD_PROVIDERS: Set<string>;
+export const KNOWN_METERED_PROVIDERS: Set<string>;
+
+export type FetchLikeResponse = {
+  ok: boolean;
+  status?: number;
+  json: () => Promise<unknown>;
+  text?: () => Promise<string>;
+};
+
+export type FetchLike = (
+  input: string | URL | Request,
+  init?: RequestInit,
+) => Promise<FetchLikeResponse>;
+
+export type ExecFileLike = (
+  file: string,
+  args: string[],
+  opts?: Record<string, unknown>,
+) => Promise<{ stdout: string; stderr: string }>;
+
+export interface FluenceModelRow {
+  id: string;
+  name: string;
+  paidUsd: number;
+  paidLabel: string;
+  savedUsd: number;
+  savedLabel: string;
+}
+
+export interface ExternalUsageRow {
+  id: string;
+  name: string;
+  via: string;
+  paidUsd: number;
+  paidLabel: string;
+  wouldSaveUsd: number;
+  wouldSaveLabel: string;
+}
+
+export interface MeteredApiRow {
+  id: string;
+  name: string;
+  tokens: number;
+  tokensLabel: string;
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  inOutLabel: string;
+  paidUsd: number;
+  paidLabel: string;
+  deltaUsd: number;
+  deltaLabel: string;
+  isSaved: boolean;
+}
+
+export interface SubscriptionRow {
+  id: string;
+  name: string;
+  tokens: number;
+  tokensLabel: string;
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  inOutLabel: string;
+  planLabel: string;
+}
+
+export interface PeriodReport {
+  key: PeriodKey;
+  totalTokens: number;
+  totalTokensLabel: string;
+  inputTokens: number;
+  inputTokensLabel: string;
+  outputTokens: number;
+  outputTokensLabel: string;
+  cachePct: number;
+  cachePctLabel: string;
+  apiSpendUsd: number;
+  apiSpendLabel: string;
+  apiTokens: number;
+  apiTokensLabel: string;
+  apiIcons: string[];
+  subscriptionTokens: number;
+  subscriptionTokensLabel: string;
+  subscriptionCount: number;
+  subscriptionCountLabel: string;
+  subscriptionIcons: string[];
+  canSaveUsd: number;
+  canSaveLabel: string;
+  canSavePctLabel: string;
+  savedOnFluenceUsd: number;
+  savedOnFluenceLabel: string;
+  meteredApiRows: MeteredApiRow[];
+  subscriptionRows: SubscriptionRow[];
+  paidUsd: number;
+  paidLabel: string;
+  retailUsd: number;
+  retailLabel: string;
+  savedUsd: number;
+  savedLabel: string;
+  discountPct: number;
+  pctLabel: string;
+  fluenceTokens: number;
+  fluenceTokensLabel: string;
+  cachedTokens: number;
+  fluenceModels: FluenceModelRow[];
+  hasExternalAnyPeriod: boolean;
+  externalSectionTitle: string;
+  externalEmptyMessage: string;
+  externalTokens: number;
+  externalTokensLabel: string;
+  externalPaidUsd: number;
+  externalPaidLabel: string;
+  projectedFluenceUsd: number;
+  projectedFluenceLabel: string;
+  wouldSaveUsd: number;
+  wouldSaveLabel: string;
+  projectedDiscountPct: number;
+  projectedPctLabel: string;
+  externalRows: ExternalUsageRow[];
+  defaultDayIdx: number;
+}
+
+export interface ActivityGridDay {
+  index: number;
+  date: string;
+  label: string;
+  fluenceUsd: number;
+  externalUsd: number;
+  totalUsd: number;
+  totalTokens: number;
+  inputTokens: number;
+  outputTokens: number;
+  activeTools: string[];
+  dominantFamily: string | null;
+  level: 0 | 1 | 2 | 3 | 4 | 5;
+  hoverText: string;
+}
+
+export interface PlanSummary {
+  id: string;
+  name: string;
+  statusLabel: string;
+  tone: "warn" | "ok" | "muted";
+  usedPercent: number | null;
+  resetsLabel: string | null;
+}
+
+export interface SpendReport {
+  mode: "connected" | "zero-key";
+  generatedAt: string;
+  timeZone: string;
+  signupUrl: string;
+  initCommand: string;
+  periods: Record<PeriodKey, PeriodReport>;
+  activityGrid: ActivityGridDay[];
+  plan: PlanSummary | null;
+  balanceUsd: number | null;
+  balanceLabel: string | null;
+}
+
+export interface ThreadReceipt {
+  hasData: boolean;
+  threadId: string;
+  isFluence: boolean;
+  paidUsd: number;
+  retailUsd: number;
+  savedUsd: number;
+  canSaveUsd: number;
+  discountPct: number;
+  canSavePct: number;
+  paidLabel: string;
+  retailLabel: string;
+  savedLabel: string;
+  savedDeltaLabel: string;
+  canSaveLabel: string;
+  pctLabel: string;
+  canSavePctLabel: string;
+  model: string;
+  tokens: number;
+  tokensLabel: string;
+  inputTokens: number;
+  inputTokensLabel: string;
+  outputTokens: number;
+  outputTokensLabel: string;
+  cachedTokens: number;
+  cachedTokensLabel: string;
+  cachedPct: number;
+  cachedLabel: string;
+}
+
+export interface PeriodBound {
+  from: string;
+  to: string;
+  fromMs: number;
+  toMs: number;
+}
+
+export function classifyModelFamily(modelSlug?: string | null): string;
+export function clearCatalogCache(): void;
+export function clearFileScanCache(): void;
+export function formatUsd(value: number): string;
+export function formatBalanceUsd(value: number): string;
+export function formatReceiptUsd(value: number): string;
+export function formatTokens(count: number): string;
+export function formatTokensLabel(count: number): string;
+export function localDayString(input: Date | number | string): string;
+export function shiftUtcDay(dayStr: string, deltaDays: number): string;
+export function formatShortDateUtc(input: Date | number | string): string;
+export function computePeriodBounds(nowInput?: Date | number): Record<PeriodKey, PeriodBound>;
+export function displayProviderName(providerId: string): string;
+export function hoverProviderName(providerId: string): string;
+export function formatDailyHover(day: {
+  label: string;
+  fluenceUsd?: number;
+  externalByProvider?: Record<string, number>;
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  apiSpendUsd?: number;
+}): string;
+export function stripModelReasoningSuffix(raw: string): string;
+export function matchCatalogModel<T extends Record<string, unknown> = Record<string, unknown>>(
+  modelSlug: string,
+  catalog: T[],
+): T | null;
+export function priceTokensAgainstCatalog(
+  tokens: {
+    uncachedInput?: number;
+    cacheRead?: number;
+    cacheWrite?: number;
+    output?: number;
+    reasoning?: number;
+  },
+  catalogModel: Record<string, unknown> | null,
+): {
+  externalCost: number;
+  fluenceCost: number;
+  wouldSave: number;
+  matched: boolean;
+};
+export function isFreeModel(providerId: string, modelId: string): boolean;
+export function resolveFluenceApiKey(options?: {
+  settingApiKey?: string | null;
+  env?: Record<string, string | undefined>;
+  platform?: string;
+  homeDir?: string;
+  opencodeConfigPath?: string;
+  execFileImpl?: ExecFileLike;
+}): Promise<{
+  apiKey: string | null;
+  source: "setting" | "env" | "keychain" | "opencode" | null;
+}>;
+export function isMeteredExternalProvider(
+  providerId: string,
+  modelId: string,
+  configMeta?: {
+    meteredProviders?: Set<string>;
+    anthropicHasApiKey?: boolean;
+  },
+): boolean;
+export function fetchModelCatalog(options?: {
+  baseUrl?: string;
+  fetchImpl?: FetchLike;
+  nowMs?: number;
+  bypassCache?: boolean;
+}): Promise<Array<Record<string, unknown>>>;
+export function scanOpenCodeExternalUsage(options?: {
+  dbPath?: string;
+  opencodeConfigPath?: string;
+  homeDir?: string;
+  catalog?: Array<Record<string, unknown>>;
+  sinceMs?: number;
+  execFileImpl?: ExecFileLike;
+}): Promise<Array<Record<string, unknown>>>;
+export function scanClineRooUsage(options?: {
+  homeDir?: string;
+  platform?: string;
+  clineStorageDirs?: Array<string | { dir: string; tool?: string }>;
+  catalog?: Array<Record<string, unknown>>;
+  sinceMs?: number;
+}): Array<Record<string, unknown>>;
+export function buildSpendReport(options?: {
+  settingApiKey?: string | null;
+  baseUrl?: string;
+  now?: Date | number;
+  env?: Record<string, string | undefined>;
+  platform?: string;
+  homeDir?: string;
+  opencodeDbPath?: string;
+  opencodeConfigPath?: string;
+  clineStorageDirs?: Array<string | { dir: string; tool?: string }>;
+  claudeProjectsDir?: string;
+  claudeCredentialsPath?: string;
+  codexSessionsDir?: string;
+  codexAuthPath?: string;
+  fetchImpl?: FetchLike;
+  execFileImpl?: ExecFileLike;
+  bypassCatalogCache?: boolean;
+}): Promise<SpendReport>;
+export function buildThreadReceipt(options: {
+  threadId: string;
+  threadInfo?: {
+    providerId?: string | null;
+    model?: string | null;
+    providerThreadId?: string | null;
+  } | null;
+  threadEvents?: Array<Record<string, unknown>>;
+  opencodeDbPath?: string;
+  opencodeConfigPath?: string;
+  homeDir?: string;
+  baseUrl?: string;
+  catalog?: Array<Record<string, unknown>>;
+  fetchImpl?: FetchLike;
+  execFileImpl?: ExecFileLike;
+}): Promise<ThreadReceipt>;

@@ -5,7 +5,21 @@ Unified plugin bundle, Official MCP Registry manifests, and Zed extension for Fl
 - **Fluence Cloud MCP (`https://api.fluence.dev/mcp`)** — CPU virtual machines, disks, VPCs, GPU Cloud instances and persistent volumes, and Cloud Agents (`X-API-KEY` header).
 - **Fluence Inference MCP (`https://api.fluence.cloud/mcp`)** — `read_url_markdown` (free documentation reader), `web_search` (live web search), and Fluence Inference support tickets (`Authorization: Bearer` header).
 
-## Prerequisite
+## AI Spend
+
+### BB
+
+```sh
+bb plugin install 'git:https://github.com/fluencelabs/fluence-plugins.git@^0.1.0' --plugin ai-spend --tag-prefix ai-spend/
+```
+
+[Usage views and data access](bb/ai-spend/PLUGIN_OVERVIEW.md)
+
+### VS Code and Cursor
+
+[Download Fluence Agent API Spend 0.1.0](https://github.com/fluencelabs/fluence-plugins/releases/download/ai-spend%2Fv0.1.0/fluence-spend-0.1.0.vsix) and choose **Extensions: Install from VSIX**.
+
+## MCP prerequisite
 
 Export your Fluence API key in the environment that launches your coding client:
 
