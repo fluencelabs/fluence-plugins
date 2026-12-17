@@ -346,6 +346,15 @@
   color: var(--c-fg);
 }
 
+.fl-share-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.fl-share-btn[data-failed="true"] {
+  color: var(--c-warning);
+}
+
 .fl-share-btn .fl-copy-ico {
   color: inherit;
 }

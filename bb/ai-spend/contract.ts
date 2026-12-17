@@ -194,6 +194,10 @@ export const rpcContract = defineRpcContract({
     output: spendReportSchema,
     tags: () => ["spend-report"],
   },
+  createShareLink: {
+    input: z.object({ payload: z.string().max(1703) }).strict(),
+    output: z.object({ url: z.url() }),
+  },
   getThreadReceipt: {
     input: z.object({ threadId: z.string().min(1) }).strict(),
     output: threadReceiptSchema,

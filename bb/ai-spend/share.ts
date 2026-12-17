@@ -1,9 +1,9 @@
 import { formatShortDateUtc, formatTokens, formatUsd } from "./core/format.mjs";
 
 /*
-  A shared card is a link that carries its own numbers: /s/v2_<period>.<totals>.<subscriptions>.<apis>.<icons>.<day>.<grid>.
-  Only numbers and codes from the tables below go in, so a private gateway, a path or a repository name never
-  reaches a public link. The site decodes the same payload for the page and its image.
+  A shared card is one line of text: v2_<period>.<totals>.<subscriptions>.<apis>.<icons>.<day>.<grid>.<theme>.
+  Only numbers, colours and codes from the tables below go in, so a private gateway, a path or a repository name
+  never reaches a public link. The site keeps the line under a short id and decodes it for the page and its image.
 */
 
 export const SHARE_PERIODS = ["all", "30d", "7d", "today"] as const;
@@ -97,10 +97,9 @@ const LEVELS = 5;
 const DAY_MS = 86_400_000;
 const MAX_TOKENS = 999_999_999_999_999;
 const MAX_CENTS = 99_999_999_999;
-const PAYLOAD_RE = /^v2_[a-z0-9._-]{10,1600}$/;
+const PAYLOAD_RE = /^v2_[a-z0-9._-]{10,1700}$/;
 
 export interface ShareReport {
-  signupUrl: string;
   periods: Record<SharePeriod, {
     totalTokens: number;
     inputTokens: number;
@@ -169,8 +168,37 @@ export interface CardDay {
   level: number;
 }
 
+/** The colours the card has in its owner's BB, whatever theme that is. */
+export interface CardTheme {
+  dark: boolean;
+  surface: string;
+  text: string;
+  muted: string;
+  subtle: string;
+  border: string;
+  recessed: string;
+  positive: string;
+  warning: string;
+}
+
+export const THEME_COLORS = ["surface", "text", "muted", "subtle", "border", "recessed", "positive", "warning"] as const;
+
+/** BB's default light theme, for a link that names no theme. */
+export const DEFAULT_THEME: CardTheme = {
+  dark: false,
+  surface: "#ffffff",
+  text: "#333333",
+  muted: "#525252",
+  subtle: "#636363",
+  border: "#dfdfdf",
+  recessed: "#f3f3f3",
+  positive: "#417353",
+  warning: "#82543b",
+};
+
 export interface SharedCard {
   period: SharePeriod;
+  theme: CardTheme;
   card: CardPeriod;
   /** Null when the link has no day with activity. */
   activity: { grid: CardDay[]; selectedIdx: number } | null;
@@ -222,7 +250,18 @@ function encodeGrid(grid: ShareReport["activityGrid"]): string {
   return `${b36(lastDay)}-${used.join("")}-${packed.toString(36)}`;
 }
 
-export function encodeShare(report: ShareReport, key: SharePeriod): string {
+function encodeTheme(theme: CardTheme): string {
+  return `${theme.dark ? "d" : "l"}${THEME_COLORS.map((name) => theme[name].slice(1).toLowerCase()).join("")}`;
+}
+
+function decodeTheme(raw: string | undefined): CardTheme {
+  if (raw === undefined) return DEFAULT_THEME;
+  if (!/^[dl][0-9a-f]{48}$/.test(raw)) throw new Malformed();
+  const colors = Object.fromEntries(THEME_COLORS.map((name, i) => [name, `#${raw.slice(1 + i * 6, 7 + i * 6)}`]));
+  return { dark: raw[0] === "d", ...(colors as Omit<CardTheme, "dark">) };
+}
+
+export function encodeShare(report: ShareReport, key: SharePeriod, theme: CardTheme = DEFAULT_THEME): string {
   const period = report.periods[key];
   const subscriptions = mergeRows(period.subscriptionRows, toolCode, (a, b) => ({ ...a, tokens: a.tokens + b.tokens }))
     .map(([code, row]) => `${code}-${b36(row.tokens)}-${Math.max(0, (PLANS as readonly string[]).indexOf(row.planLabel))}`);
@@ -244,6 +283,7 @@ export function encodeShare(report: ShareReport, key: SharePeriod): string {
       ? "0"
       : [b36(period.defaultDayIdx), b36(day.totalTokens), b36(day.inputTokens), b36(day.outputTokens), cents(day.totalUsd), codes(day.activeTools)].join("-"),
     grid,
+    encodeTheme(theme),
   ].join(".");
 }
 
@@ -339,8 +379,9 @@ export function decodeShare(payload: string): SharedCard | null {
   if (!PAYLOAD_RE.test(payload)) return null;
   try {
     const parts = payload.split(".");
-    if (parts.length !== 7) return null;
-    const [head, totals, subsRaw, apisRaw, iconsRaw, dayRaw, gridRaw] = parts;
+    // Links from plugin 0.1.1 end at the grid.
+    if (parts.length !== 7 && parts.length !== 8) return null;
+    const [head, totals, subsRaw, apisRaw, iconsRaw, dayRaw, gridRaw, themeRaw] = parts;
     const period = head.slice(3) as SharePeriod;
     if (!SHARE_PERIODS.includes(period)) return null;
 
@@ -378,6 +419,7 @@ export function decodeShare(payload: string): SharedCard | null {
 
     return {
       period,
+      theme: decodeTheme(themeRaw),
       card: {
         totalTokensLabel: formatTokens(total),
         inputTokensLabel: formatTokens(input),
@@ -429,14 +471,20 @@ export function shareSummary(period: SharePeriod, card: Pick<CardPeriod, "totalT
   return `AI Spend, ${PERIOD_LABELS[period].toLowerCase()}: ${card.totalTokensLabel} tokens, ${card.apiSpendLabel} API spend`;
 }
 
-export function shareLinks(report: ShareReport & { periods: Record<SharePeriod, Pick<CardPeriod, "totalTokensLabel" | "apiSpendLabel">> }, period: SharePeriod) {
-  const card = new URL(`/s/${encodeShare(report, period)}`, report.signupUrl).toString();
-  const url = encodeURIComponent(card);
-  const text = encodeURIComponent(shareSummary(period, report.periods[period]));
-  return {
-    card,
-    x: `https://x.com/intent/post?text=${text}&url=${url}`,
-    facebook: `https://www.facebook.com/sharer/sharer.php?u=${url}`,
-    threads: `https://www.threads.com/intent/post?text=${text}&url=${url}`,
-  };
+export const SHARE_TARGETS = ["x", "facebook", "threads"] as const;
+export type ShareTarget = (typeof SHARE_TARGETS)[number];
+
+/** Post windows read "+" literally in places, so a space is %20. */
+const query = (params: Record<string, string>) => new URLSearchParams(params).toString().replaceAll("+", "%20");
+
+/** The page that saves a card and goes on to a network's post window with the short link. */
+export function shareHref(origin: string, payload: string, target: ShareTarget): string {
+  return `${origin}/s/new?${query({ to: target, card: payload })}`;
+}
+
+/** A network's post window. */
+export function postHref(target: ShareTarget, link: string, text: string): string {
+  if (target === "x") return `https://x.com/intent/post?${query({ text, url: link })}`;
+  if (target === "facebook") return `https://www.facebook.com/sharer/sharer.php?${query({ u: link })}`;
+  return `https://www.threads.com/intent/post?${query({ text, url: link })}`;
 }
