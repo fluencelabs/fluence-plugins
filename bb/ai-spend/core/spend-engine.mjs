@@ -1,10 +1,12 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   createReadStream,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -13,7 +15,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
 import { promisify } from "node:util";
-import { createZstdDecompress } from "node:zlib";
+import * as zlib from "node:zlib";
 import { clearAntigravityCache, readAntigravityCalls } from "./antigravity.mjs";
 import { formatShortDateUtc, formatTokens, formatUsd } from "./format.mjs";
 
@@ -91,6 +93,13 @@ export const KNOWN_METERED_PROVIDERS = new Set([
   "baseten",
   "replicate",
   "moonshot",
+  "moonshotai",
+  "chutes",
+  "featherless",
+  "cohere",
+  "bedrock",
+  "vertex",
+  "azure",
   "zhipu",
   "zai",
   "dashscope",
@@ -102,6 +111,7 @@ export const KNOWN_METERED_PROVIDERS = new Set([
 ]);
 
 const PROVIDER_DISPLAY_NAMES = {
+  other: "Other API",
   fluence: "Fluence",
   "fluence-anthropic": "Fluence",
   justprosh: "JustProsh",
@@ -163,11 +173,19 @@ export function classifyModelFamily(modelSlug) {
 /** @type {Map<string, { fetchedAt: number, models: any[] }>} */
 const catalogCache = new Map();
 
-/** @typedef {[day: string, input: number, output: number, cached: number, family: string, unsplit?: number]} DailyUsage */
+/**
+ * One local day of one model in one log file. `via` is empty for a subscription. `gateway` usage can still be
+ * Fluence's own, and the ranking compares it with the account by UTC day, so it carries that day as well.
+ * @typedef {[day: string, input: number, output: number, cached: number, model: string, unsplit: number, via: "" | "fluence" | "gateway", utcDay: string]} DailyUsage
+ */
 
-/** @type {Map<string, { mtimeMs: number, size: number, viaFluence?: boolean, days: Array<DailyUsage> }>} */
+/** @typedef {{ mtimeMs: number, size: number, days: Array<DailyUsage>, answers?: string }} FileScan */
+
+/** @type {Map<string, FileScan>} */
 const fileScanCache = new Map();
+const SCAN_INDEX = { version: 7, file: "scan-index-v7.json", saveEveryMs: 5 * 60_000 };
 let diskIndexLoaded = false;
+let diskIndexSavedAt = 0;
 let scanTimeZone;
 
 export function clearCatalogCache() {
@@ -178,10 +196,11 @@ export function clearFileScanCache() {
   fileScanCache.clear();
   clearAntigravityCache();
   diskIndexLoaded = false;
+  diskIndexSavedAt = 0;
 }
 
 /**
- * Load persistent mtime+size per-day scan index from `~/.cache/ai-spend/scan-index-v6.json`.
+ * Load the per-file scan index from `~/.cache/ai-spend`. The plugin, the CLI and the VS Code extension share it.
  * Skipped when tests supply custom directories so tests stay isolated.
  * @param {string} homeDir
  */
@@ -189,10 +208,10 @@ function ensureDiskScanIndexLoaded(homeDir) {
   if (diskIndexLoaded) return;
   diskIndexLoaded = true;
   try {
-    const indexPath = path.join(homeDir, ".cache", "ai-spend", "scan-index-v6.json");
+    const indexPath = path.join(homeDir, ".cache", "ai-spend", SCAN_INDEX.file);
     if (!existsSync(indexPath)) return;
     const raw = JSON.parse(readFileSync(indexPath, "utf8"));
-    if (!raw || typeof raw !== "object" || raw.version !== 6 || raw.timeZone !== scanTimeZone || !raw.files || typeof raw.files !== "object") {
+    if (!raw || typeof raw !== "object" || raw.version !== SCAN_INDEX.version || raw.timeZone !== scanTimeZone || !raw.files || typeof raw.files !== "object") {
       return;
     }
     for (const [k, v] of Object.entries(raw.files)) {
@@ -203,7 +222,7 @@ function ensureDiskScanIndexLoaded(homeDir) {
         typeof v.size === "number" &&
         Array.isArray(v.days)
       ) {
-        fileScanCache.set(k, { mtimeMs: v.mtimeMs, size: v.size, days: v.days, viaFluence: v.viaFluence === true });
+        fileScanCache.set(k, v);
       }
     }
   } catch {
@@ -212,20 +231,21 @@ function ensureDiskScanIndexLoaded(homeDir) {
 }
 
 /**
- * Persist mtime+size per-day scan index to `~/.cache/ai-spend/scan-index-v6.json`.
+ * Save the scan index. A long-running host rereads the active sessions on every refresh, so it writes at intervals.
  * @param {string} homeDir
  */
 function saveDiskScanIndex(homeDir) {
+  if (Date.now() - diskIndexSavedAt < SCAN_INDEX.saveEveryMs) return;
   try {
     const dir = path.join(homeDir, ".cache", "ai-spend");
-    mkdirSync(dir, { recursive: true });
-    const indexPath = path.join(dir, "scan-index-v6.json");
-    /** @type {Record<string, { mtimeMs: number, size: number, viaFluence?: boolean, days: Array<DailyUsage> }>} */
-    const files = {};
-    for (const [k, v] of fileScanCache.entries()) {
-      files[k] = v;
-    }
-    writeFileSync(indexPath, JSON.stringify({ version: 6, timeZone: scanTimeZone, files }));
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const indexPath = path.join(dir, SCAN_INDEX.file);
+    const draft = `${indexPath}.${process.pid}`;
+    writeFileSync(draft, JSON.stringify({
+      version: SCAN_INDEX.version, timeZone: scanTimeZone, files: Object.fromEntries(fileScanCache),
+    }), { mode: 0o600 });
+    renameSync(draft, indexPath);
+    diskIndexSavedAt = Date.now();
   } catch {
     // Non-fatal: in-memory cache still works.
   }
@@ -489,7 +509,10 @@ export function priceTokensAgainstCatalog(tokens, catalogModel) {
   const output = Math.max(0, Number(tokens.output || 0)) + Math.max(0, Number(tokens.reasoning || 0));
 
   const fluenceRates = normalizeRates(catalogModel?.pricing);
-  const listRates = normalizeRates(catalogModel?.list_pricing) ?? fluenceRates;
+  const discount = Number(catalogModel?.discount_percent) || 0;
+  const listRates = normalizeRates(catalogModel?.list_pricing) ?? (fluenceRates && discount > 0 && discount < 99
+    ? Object.fromEntries(Object.entries(fluenceRates).map(([kind, rate]) => [kind, rate / (1 - discount / 100)]))
+    : fluenceRates);
   if (!fluenceRates || !listRates) {
     return { externalCost: 0, fluenceCost: 0, wouldSave: 0, matched: false };
   }
@@ -612,12 +635,13 @@ export async function resolveFluenceApiKey(options = {}) {
 /**
  * Inspect `~/.config/opencode/opencode.json` for explicitly configured third-party metered providers.
  * @param {string} configPath
+ * @param {Record<string, any> | null} [parsedConfig]
  * @returns {{ meteredProviders: Set<string>, anthropicHasApiKey: boolean }}
  */
-function inspectOpenCodeConfig(configPath) {
+function inspectOpenCodeConfig(configPath, parsedConfig) {
   const meteredProviders = new Set();
   let anthropicHasApiKey = false;
-  const config = readJsonSafe(configPath);
+  const config = parsedConfig ?? readJsonSafe(configPath);
   if (!config || typeof config !== "object") {
     return { meteredProviders, anthropicHasApiKey };
   }
@@ -628,6 +652,8 @@ function inspectOpenCodeConfig(configPath) {
       if (!id || !entry || typeof entry !== "object") continue;
       const baseUrl = entry.options?.baseURL ?? entry.options?.baseUrl ?? entry.settings?.baseURL ?? entry.settings?.baseUrl ?? entry.baseURL ?? entry.baseUrl;
       const apiKey = entry.options?.apiKey ?? entry.settings?.apiKey ?? entry.apiKey;
+      // A model served on this machine is not a metered API.
+      if (/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(String(baseUrl ?? "").trim())) continue;
       const hasCustomEndpoint = typeof baseUrl === "string" && baseUrl.trim().length > 0;
       const hasApiKey = typeof apiKey === "string" && apiKey.trim().length > 0;
       if (id === "anthropic" && hasApiKey) {
@@ -720,8 +746,8 @@ export async function fetchModelCatalog(options = {}) {
 }
 
 /**
- * Run read-only SQLite query using Node's built-in `node:sqlite` (`DatabaseSync` readOnly) when available,
- * falling back to `sqlite3 -readonly -json -cmd ".timeout 1500"` (or honoring an injected `execImpl`).
+ * Run a read-only SQLite query with Node's `node:sqlite` or the `sqlite3` command, whichever is available.
+ * An injected `execImpl` goes first.
  * @param {string} dbPath
  * @param {string} sql
  * @param {(file: string, args: string[], opts?: any) => Promise<{ stdout: string, stderr: string }>} [execImpl]
@@ -729,34 +755,32 @@ export async function fetchModelCatalog(options = {}) {
  */
 async function querySqliteJson(dbPath, sql, execImpl) {
   if (!dbPath || !existsSync(dbPath)) return [];
-  if (!execImpl) {
+  const withNode = async () => {
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      const sqliteMod = await import("node:sqlite");
-      const db = new sqliteMod.DatabaseSync(dbPath, { readOnly: true });
-      try {
-        const rows = db.prepare(sql).all();
-        return Array.isArray(rows) ? rows.map((r) => ({ ...r })) : [];
-      } finally {
-        db.close();
-      }
-    } catch {
-      // Fall back to sqlite3 CLI when node:sqlite is unavailable.
+      return db.prepare(sql).all().map((row) => ({ ...row }));
+    } finally {
+      db.close();
     }
-  }
-  const runExec = execImpl ?? execFileAsync;
-  try {
-    const { stdout } = await runExec(
+  };
+  const withCommand = async () => {
+    const { stdout } = await (execImpl ?? execFileAsync)(
       "sqlite3",
       ["-readonly", "-json", "-cmd", ".timeout 1500", dbPath, sql],
       { encoding: "utf8", timeout: 4000, maxBuffer: 16 * 1024 * 1024 },
     );
-    const trimmed = String(stdout || "").trim();
-    if (!trimmed) return [];
-    const parsed = JSON.parse(trimmed);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
+    const rows = JSON.parse(String(stdout || "").trim() || "[]");
+    return Array.isArray(rows) ? rows : [];
+  };
+  for (const read of execImpl ? [withCommand, withNode] : [withNode, withCommand]) {
+    try {
+      return await read();
+    } catch {
+      // Try the other reader.
+    }
   }
+  return [];
 }
 
 /**
@@ -1072,6 +1096,7 @@ export async function fetchFluenceData(options) {
 
   return {
     summaries,
+    keyReport: keyRes.ok ? keyRes.data : null,
     plan: formatPlanSummary(rawPlan),
     balanceUsd,
     balanceLabel: balanceUsd !== null ? formatBalanceUsd(balanceUsd) : null,
@@ -1389,24 +1414,43 @@ function walkMatchingFiles(rootDir, maxDepth, matchName, sinceMs) {
  * @param {Map<string, DailyUsage>} totals
  * @param {DailyUsage} entry
  */
-function addDailyUsage(totals, [day, input, output, cached, family, unsplit = 0]) {
-  const key = `${day}|${family}`;
-  const row = totals.get(key) ?? [day, 0, 0, 0, family];
+function addDailyUsage(totals, [day, input, output, cached, model, unsplit, via, utcDay]) {
+  const key = [day, model, via, utcDay].join("|");
+  const row = totals.get(key) ?? [day, 0, 0, 0, model, 0, via, utcDay];
   row[1] += input;
   row[2] += output;
   row[3] += cached;
-  if (unsplit) row[5] = (row[5] ?? 0) + unsplit;
+  row[5] += unsplit;
   totals.set(key, row);
 }
 
 /**
+ * Who served a Claude Code answer. Anthropic's own answers have a plain model name and an Anthropic request ID.
+ * Through a gateway the log keeps the gateway's model name and no request ID, and `requestedModel` holds
+ * the name that was asked for, such as `fluence/architect`.
+ * @param {string} model
+ * @param {Record<string, any>} record
+ * @returns {"" | "fluence" | "gateway"}
+ */
+function claudeRoute(model, record) {
+  const asked = String(record.requestedModel || "").trim().toLowerCase();
+  if (asked.startsWith("fluence/") || model.startsWith("fluence/")) return "fluence";
+  return model.includes("/") || !String(record.requestId || "").startsWith("req_") ? "gateway" : "";
+}
+
+/** A short digest of an answer's ID keeps the index small. */
+const answerKey = id => createHash("sha1").update(id).digest("base64url").slice(0, 10);
+
+/**
  * Parse a single Claude Code JSONL file via non-blocking line streaming into compact per-day tuples.
  * Deduplicates streaming chunks by `message.id` and skips `<synthetic>` / 0-token lines.
+ * Forked and resumed sessions copy earlier answers, so an answer counted in another file is left out.
  * @param {string} filePath
- * @returns {Promise<Array<DailyUsage>>}
+ * @param {Set<string>} counted
+ * @returns {Promise<{ days: Array<DailyUsage>, answers: string }>}
  */
-async function parseClaudeJsonlStream(filePath) {
-  /** @type {Map<string, { day: string, family: string, input: number, output: number, cached: number, total: number }>} */
+async function parseClaudeJsonlStream(filePath, counted) {
+  /** @type {Map<string, { day: string, utcDay: string, model: string, via: "" | "fluence" | "gateway", input: number, output: number, cached: number, total: number }>} */
   const byMessageId = new Map();
   let fallbackCounter = 0;
 
@@ -1446,9 +1490,12 @@ async function parseClaudeJsonlStream(filePath) {
           : `anon:${fallbackCounter++}`;
       const prev = byMessageId.get(msgId);
       if (!prev || total >= prev.total) {
+        const via = claudeRoute(model, obj);
         byMessageId.set(msgId, {
           day: localDayString(timestampMs),
-          family: classifyModelFamily(model),
+          utcDay: via === "gateway" ? new Date(timestampMs).toISOString().slice(0, 10) : "",
+          model,
+          via,
           input,
           output,
           cached: cacheRead,
@@ -1463,10 +1510,17 @@ async function parseClaudeJsonlStream(filePath) {
 
   /** @type {Map<string, DailyUsage>} */
   const totals = new Map();
-  for (const { day, input, output, cached, family } of byMessageId.values()) {
-    addDailyUsage(totals, [day, input, output, cached, family]);
+  const answers = [];
+  for (const [id, { day, utcDay, model, via, input, output, cached }] of byMessageId) {
+    if (!id.startsWith("anon:")) {
+      const key = answerKey(id);
+      if (counted.has(key)) continue;
+      counted.add(key);
+      answers.push(key);
+    }
+    addDailyUsage(totals, [day, input, output, cached, model, 0, via, utcDay]);
   }
-  return Array.from(totals.values());
+  return { days: Array.from(totals.values()), answers: answers.join(" ") };
 }
 
 /**
@@ -1482,49 +1536,96 @@ async function scanClaudeCodeUsage(options = {}) {
   const homeDir = options.homeDir ?? os.homedir();
   const rootDir = options.claudeProjectsDir ?? path.join(homeDir, ".claude", "projects");
   const sinceMs = Math.max(0, Math.floor(options.sinceMs ?? 0));
-  const files = walkMatchingFiles(rootDir, 3, (name) => name.endsWith(".jsonl"), sinceMs);
+  // Agents of a workflow keep their logs at <project>/<session>/subagents/workflows/<run>/.
+  const files = walkMatchingFiles(rootDir, 5, (name) => name.endsWith(".jsonl"), sinceMs);
   const entries = [];
-  let dirty = false;
+  const fluenceActivity = [];
+  const isFresh = (file) => {
+    const scan = fileScanCache.get(`claude:${file.filePath}`);
+    return scan?.mtimeMs === file.mtimeMs && scan.size === file.size;
+  };
+  const changed = files.filter((file) => !isFresh(file));
+  const dirty = changed.length > 0;
+
+  if (dirty) {
+    const counted = new Set();
+    for (const file of files) {
+      if (!isFresh(file)) continue;
+      const { answers } = fileScanCache.get(`claude:${file.filePath}`);
+      if (answers) for (const key of answers.split(" ")) counted.add(key);
+    }
+    for (const file of changed) {
+      const { mtimeMs, size } = file;
+      const scan = await parseClaudeJsonlStream(file.filePath, counted).catch(() => ({ days: [], answers: "" }));
+      fileScanCache.set(`claude:${file.filePath}`, { mtimeMs, size, ...scan });
+    }
+  }
 
   for (const file of files) {
-    const cacheKey = `claude:${file.filePath}`;
-    const cached = fileScanCache.get(cacheKey);
-    /** @type {Array<DailyUsage>} */
-    let days;
-    if (cached && cached.mtimeMs === file.mtimeMs && cached.size === file.size) {
-      days = cached.days;
-    } else {
-      try {
-        days = await parseClaudeJsonlStream(file.filePath);
-      } catch {
-        days = [];
-      }
-      fileScanCache.set(cacheKey, {
-        mtimeMs: file.mtimeMs,
-        size: file.size,
-        days,
-      });
-      dirty = true;
-    }
-
-    for (const [day, inputTokens, outputTokens, cachedTokens, family] of days) {
+    const { days } = fileScanCache.get(`claude:${file.filePath}`);
+    for (const [day, inputTokens, outputTokens, cachedTokens, model, , via, utcDay] of days) {
       const timestampMs = Date.parse(`${day}T12:00:00`);
       if (sinceMs > 0 && timestampMs < sinceMs) continue;
+      const family = classifyModelFamily(model);
+      const totalTokens = inputTokens + outputTokens;
+      if (via === "fluence") {
+        fluenceActivity.push({ day, family, toolId: "claude", totalTokens });
+        continue;
+      }
       entries.push({
         toolId: "claude",
         toolName: "Claude Code",
         family,
+        model,
         timestampMs,
         day,
         inputTokens,
         outputTokens,
         cachedTokens,
-        totalTokens: inputTokens + outputTokens,
+        totalTokens,
+        ...(via ? { via, utcDay } : {}),
       });
     }
   }
 
-  return { entries, dirty };
+  return { entries, fluenceActivity, dirty };
+}
+
+/**
+ * Split gateway usage into the part the Fluence account already reports for that day and model, and the rest.
+ * The rest went through somebody else's gateway at a price the log does not know.
+ * @param {Array<any>} gatewayEntries
+ * @param {Array<Record<string, any>>} fluenceDays
+ */
+function splitGatewayUsage(gatewayEntries, fluenceDays) {
+  const left = new Map();
+  for (const day of fluenceDays) {
+    for (const model of day?.models ?? []) {
+      left.set(`${day.day}|${String(model?.model_id).toLowerCase()}`, Number(model?.tokens) || 0);
+    }
+  }
+  const externalEntries = [];
+  const fluenceActivity = [];
+  for (const entry of gatewayEntries) {
+    const { day, family, toolId, toolName, model, timestampMs, totalTokens } = entry;
+    const key = `${day}|${model}`;
+    const own = Math.min(totalTokens, left.get(key) ?? 0);
+    if (own > 0) {
+      left.set(key, left.get(key) - own);
+      fluenceActivity.push({ day, family, toolId, totalTokens: own });
+    }
+    if (own === totalTokens) continue;
+    const share = 1 - own / totalTokens;
+    const cacheRead = Math.round(entry.cachedTokens * share);
+    const output = Math.round(entry.outputTokens * share);
+    externalEntries.push({
+      source: toolName, toolId, family, providerId: "other", modelId: model, timestampMs, day,
+      totalTokens: totalTokens - own,
+      uncachedInput: totalTokens - own - output - cacheRead,
+      cacheRead, cacheWrite: 0, output, externalCost: 0, fluenceCost: 0, wouldSave: 0,
+    });
+  }
+  return { externalEntries, fluenceActivity };
 }
 
 /**
@@ -1541,7 +1642,7 @@ async function* codexChunks({ filePath, size }) {
   let offset = 0;
   while (offset < size) {
     const source = createReadStream(filePath, { start: offset, highWaterMark: blockSize });
-    const decoder = createZstdDecompress({ chunkSize: blockSize });
+    const decoder = zlib.createZstdDecompress({ chunkSize: blockSize });
     source.on("error", error => decoder.destroy(error));
     try {
       yield* source.pipe(decoder);
@@ -1567,7 +1668,7 @@ function codexCounts(usage) {
 /**
  * Compute per-day deltas from cumulative counters, excluding inherited history.
  * @param {{ filePath: string, size: number }} file
- * @returns {Promise<{ days: Array<DailyUsage>, viaFluence?: boolean }>}
+ * @returns {Promise<{ days: Array<DailyUsage> }>}
  */
 async function parseCodexJsonlStream(file) {
   /** @type {Map<string, DailyUsage>} */
@@ -1634,16 +1735,15 @@ async function parseCodexJsonlStream(file) {
       const { input, output, cached, unsplit } = delta;
       if (inherited || input + output + unsplit <= 0) continue;
       const day = localDayString(timestampMs);
-      const slug = payload.info.model || model;
-      const family = !slug && provider === "openai" ? "GPT" : classifyModelFamily(slug);
-      addDailyUsage(totals, [day, input, output, Math.min(input, cached), family, unsplit]);
+      const slug = String(payload.info.model || model || (provider === "openai" ? "gpt" : "")).toLowerCase();
+      addDailyUsage(totals, [day, input, output, Math.min(input, cached), slug, unsplit, provider === "fluence" ? "fluence" : "", ""]);
     }
   } finally {
     rl.close();
     stream.destroy();
   }
 
-  return { days: Array.from(totals.values()), viaFluence: provider === "fluence" };
+  return { days: Array.from(totals.values()) };
 }
 
 /**
@@ -1680,8 +1780,8 @@ async function scanCodexUsage(options = {}) {
       const cached = fileScanCache.get(cacheKey);
       if (cached && cached.mtimeMs === file.mtimeMs && cached.size === file.size) continue;
       try {
-        const { days, viaFluence } = await parseCodexJsonlStream(file);
-        fileScanCache.set(cacheKey, { mtimeMs: file.mtimeMs, size: file.size, days, viaFluence });
+        const { days } = await parseCodexJsonlStream(file);
+        fileScanCache.set(cacheKey, { mtimeMs: file.mtimeMs, size: file.size, days });
         dirty = true;
       } catch {
         // A rollout can move or still be compressing. Never cache a partial read.
@@ -1693,11 +1793,12 @@ async function scanCodexUsage(options = {}) {
 
   for (const file of files.values()) {
     const cached = fileScanCache.get(`codex:${file.filePath}`);
-    for (const [day, inputTokens, outputTokens, cachedTokens, family, unsplit = 0] of cached?.days ?? []) {
+    for (const [day, inputTokens, outputTokens, cachedTokens, model, unsplit, via] of cached?.days ?? []) {
       const timestampMs = Date.parse(`${day}T12:00:00`);
       if (sinceMs > 0 && timestampMs < sinceMs) continue;
+      const family = classifyModelFamily(model);
       const totalTokens = inputTokens + outputTokens + unsplit;
-      if (cached.viaFluence) {
+      if (via === "fluence") {
         fluenceActivity.push({ day, family, toolId: "codex", totalTokens });
         continue;
       }
@@ -1705,6 +1806,7 @@ async function scanCodexUsage(options = {}) {
         toolId: "codex",
         toolName: "Codex",
         family,
+        model,
         timestampMs,
         day,
         inputTokens,
@@ -1718,9 +1820,10 @@ async function scanCodexUsage(options = {}) {
   return { entries, fluenceActivity, dirty };
 }
 
-function localUsage(toolId, toolName, family, timestampMs, inputTokens, outputTokens, cachedTokens) {
+function localUsage(toolId, toolName, modelName, timestampMs, inputTokens, outputTokens, cachedTokens) {
+  const model = String(modelName ?? "").trim().toLowerCase();
   return {
-    toolId, toolName, family, timestampMs, day: localDayString(timestampMs),
+    toolId, toolName, family: classifyModelFamily(model), model, timestampMs, day: localDayString(timestampMs),
     inputTokens, outputTokens, cachedTokens, totalTokens: inputTokens + outputTokens,
   };
 }
@@ -1731,7 +1834,7 @@ async function scanAntigravityUsage(homeDir, sinceMs) {
   );
   const calls = await readAntigravityCalls(files);
   return calls.filter(call => call.timestampMs >= sinceMs).map(call => localUsage(
-    "antigravity", "Antigravity", classifyModelFamily(call.model), call.timestampMs,
+    "antigravity", "Antigravity", call.model, call.timestampMs,
     call.inputTokens, call.outputTokens, call.cachedTokens,
   ));
 }
@@ -1752,9 +1855,8 @@ function scanGrokUsage(homeDir, sinceMs) {
         value => Number.isSafeInteger(value) && value >= 0,
       ) || cachedReadTokens > inputTokens || inputTokens + outputTokens <= 0) continue;
       // The input includes cached reads, and the output includes reasoning.
-      const family = classifyModelFamily(turn.primaryModelId);
       turns.set(`${data.sessionId}:${turn.turnNumber}`, localUsage(
-        "grok", "Grok", family, timestampMs, inputTokens, outputTokens, cachedReadTokens,
+        "grok", "Grok", turn.primaryModelId, timestampMs, inputTokens, outputTokens, cachedReadTokens,
       ));
     }
   }
@@ -1772,7 +1874,7 @@ async function scanGeminiCliUsage(homeDir, sinceMs) {
     if (![input, output, cached, tool, thoughts].every(v => Number.isSafeInteger(v) && v >= 0) ||
         cached > input || input + output + tool + thoughts <= 0) return;
     messages.set(message.id, localUsage(
-      "gemini", "Gemini CLI", classifyModelFamily(message.model), timestampMs, input + tool, output + thoughts, cached,
+      "gemini", "Gemini CLI", message.model, timestampMs, input + tool, output + thoughts, cached,
     ));
   }
   const logs = walkMatchingFiles(root, 4, name => /\.jsonl?$/.test(name), sinceMs);
@@ -1823,7 +1925,7 @@ async function scanOpenCodeCombinedUsage(options = {}) {
     return { externalEntries: [], subscriptionEntries: [], fluenceActivity: [] };
   }
   const configPath = options.opencodeConfigPath ?? path.join(homeDir, ".config", "opencode", "opencode.json");
-  const configMeta = inspectOpenCodeConfig(configPath);
+  const configMeta = inspectOpenCodeConfig(configPath, options.opencodeConfig);
   const sinceMs = Math.max(0, Math.floor(options.sinceMs ?? 0));
   const catalog = options.catalog ?? [];
 
@@ -1917,6 +2019,7 @@ async function scanOpenCodeCombinedUsage(options = {}) {
       harnessId: "opencode",
       toolName: isCopilot ? "Copilot" : "OpenCode",
       family,
+      model: modelId.toLowerCase(),
       timestampMs,
       day,
       inputTokens,
@@ -2065,7 +2168,12 @@ function buildActivityGrid({ today, fluenceDays, externalEntries, subscriptionEn
     familiesByDay.set(day, families);
   };
 
-  const harnessesByDay = Map.groupBy([...subscriptionEntries, ...apiActivity], entry => entry.day);
+  const harnessesByDay = new Map();
+  for (const entry of [...subscriptionEntries, ...apiActivity]) {
+    const sameDay = harnessesByDay.get(entry.day);
+    if (sameDay) sameDay.push(entry);
+    else harnessesByDay.set(entry.day, [entry]);
+  }
 
   /** @type {Map<string, { usd: number, input: number, output: number }>} */
   const fluenceByDay = new Map();
@@ -2192,9 +2300,10 @@ function pickDefaultDayIndex(activityGrid, bound, periodKey) {
 }
 
 /**
- * Assemble the complete 4-period neutral AI Spend report across Subscriptions + Metered APIs.
- * Read-only, zero inference calls, never includes secrets.
+ * Read every local log, the Fluence account and the public price list: the one scan behind the BB plugin,
+ * the CLI and the VS Code extension.
  * @param {{
+ *   apiKey?: string | null,
  *   settingApiKey?: string | null,
  *   baseUrl?: string,
  *   now?: Date | number,
@@ -2203,6 +2312,7 @@ function pickDefaultDayIndex(activityGrid, bound, periodKey) {
  *   homeDir?: string,
  *   opencodeDbPath?: string,
  *   opencodeConfigPath?: string,
+ *   opencodeConfig?: Record<string, any> | null,
  *   clineStorageDirs?: Array<string | { dir: string, tool?: string }>,
  *   claudeProjectsDir?: string,
  *   claudeCredentialsPath?: string,
@@ -2213,16 +2323,15 @@ function pickDefaultDayIndex(activityGrid, bound, periodKey) {
  *   bypassCatalogCache?: boolean,
  * }} [options]
  */
-export async function buildSpendReport(options = {}) {
+export async function collectUsage(options = {}) {
   const now = options.now instanceof Date ? options.now : new Date(options.now ?? Date.now());
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const bounds = computePeriodBounds(now);
-  const today = bounds.today.from;
   const baseUrl = String(options.baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
   const sinceMs = bounds.all.fromMs;
 
   const [{ apiKey }, catalog] = await Promise.all([
-    resolveFluenceApiKey({
+    options.apiKey !== undefined ? { apiKey: options.apiKey } : resolveFluenceApiKey({
       settingApiKey: options.settingApiKey,
       env: options.env,
       platform: options.platform,
@@ -2243,7 +2352,7 @@ export async function buildSpendReport(options = {}) {
     scanTimeZone = timeZone;
   }
   const useDiskCache =
-    options.homeDir === undefined &&
+    (options.homeDir === undefined || options.homeDir === os.homedir()) &&
     options.claudeProjectsDir === undefined &&
     options.codexSessionsDir === undefined;
   const resolvedHomeDir = options.homeDir ?? os.homedir();
@@ -2259,6 +2368,7 @@ export async function buildSpendReport(options = {}) {
       scanOpenCodeCombinedUsage({
         dbPath: options.opencodeDbPath,
         opencodeConfigPath: options.opencodeConfigPath,
+        opencodeConfig: options.opencodeConfig,
         homeDir: options.homeDir,
         catalog,
         sinceMs,
@@ -2290,10 +2400,17 @@ export async function buildSpendReport(options = {}) {
 
   const openCodeEntries = openCodeCombined.externalEntries;
   const openCodeSubEntries = openCodeCombined.subscriptionEntries;
-  const claudeEntries = claudeScan.entries;
   const codexEntries = codexScan.entries;
+  const claudeEntries = claudeScan.entries.filter((e) => !e.via);
+  const gatewayEntries = claudeScan.entries.filter((e) => e.via);
+  const gateway = splitGatewayUsage(gatewayEntries, fluenceData?.summaries.all?.days ?? []);
 
-  const fluenceActivity = [...openCodeCombined.fluenceActivity, ...codexScan.fluenceActivity];
+  const fluenceActivity = [
+    ...openCodeCombined.fluenceActivity,
+    ...codexScan.fluenceActivity,
+    ...claudeScan.fluenceActivity,
+    ...gateway.fluenceActivity,
+  ];
   const clineEntries = scanClineRooUsage({
     homeDir: options.homeDir,
     platform: options.platform,
@@ -2312,7 +2429,7 @@ export async function buildSpendReport(options = {}) {
     copilot: "Pro",
   };
 
-  const externalEntries = [...openCodeEntries, ...clineEntries];
+  const externalEntries = [...openCodeEntries, ...clineEntries, ...gateway.externalEntries];
   const subscriptionEntries = [
     ...claudeEntries,
     ...codexEntries,
@@ -2321,6 +2438,23 @@ export async function buildSpendReport(options = {}) {
     ...scanGrokUsage(resolvedHomeDir, sinceMs),
     ...openCodeSubEntries,
   ];
+
+  return {
+    now, timeZone, bounds, baseUrl, apiKey, catalog, fluenceData, planByTool,
+    externalEntries, subscriptionEntries, gatewayEntries, fluenceActivity,
+  };
+}
+
+/**
+ * Assemble the 4-period AI Spend report from a finished scan. Never includes secrets.
+ * @param {Awaited<ReturnType<typeof collectUsage>>} usage
+ */
+export function spendReport(usage) {
+  const {
+    now, timeZone, bounds, apiKey, catalog, fluenceData, planByTool,
+    externalEntries, subscriptionEntries, fluenceActivity,
+  } = usage;
+  const today = bounds.today.from;
 
   const hasFluenceUsage = Boolean(
     fluenceData &&
@@ -2435,7 +2569,7 @@ export async function buildSpendReport(options = {}) {
         cachedTokens: prov.cachedTokens,
         inOutLabel: `${formatTokens(prov.inputTokens)} in · ${formatTokens(prov.outputTokens)} out`,
         paidUsd: prov.paidUsd,
-        paidLabel: formatUsd(prov.paidUsd),
+        paidLabel: prov.paidUsd > 0 ? formatUsd(prov.paidUsd) : "–",
         deltaUsd: prov.deltaUsd,
         deltaLabel: prov.deltaUsd > 0 ? formatUsd(prov.deltaUsd) : "",
         isSaved: false,
@@ -2569,6 +2703,32 @@ export async function buildSpendReport(options = {}) {
     balanceUsd: fluenceData?.balanceUsd ?? null,
     balanceLabel: fluenceData?.balanceLabel ?? null,
   };
+}
+
+/**
+ * Assemble the complete 4-period neutral AI Spend report across Subscriptions + Metered APIs.
+ * Read-only, zero inference calls, never includes secrets.
+ * @param {{
+ *   settingApiKey?: string | null,
+ *   baseUrl?: string,
+ *   now?: Date | number,
+ *   env?: Record<string, string | undefined>,
+ *   platform?: string,
+ *   homeDir?: string,
+ *   opencodeDbPath?: string,
+ *   opencodeConfigPath?: string,
+ *   clineStorageDirs?: Array<string | { dir: string, tool?: string }>,
+ *   claudeProjectsDir?: string,
+ *   claudeCredentialsPath?: string,
+ *   codexSessionsDir?: string,
+ *   codexAuthPath?: string,
+ *   fetchImpl?: typeof fetch,
+ *   execFileImpl?: (file: string, args: string[], opts?: any) => Promise<{ stdout: string, stderr: string }>,
+ *   bypassCatalogCache?: boolean,
+ * }} [options]
+ */
+export async function buildSpendReport(options = {}) {
+  return spendReport(await collectUsage(options));
 }
 
 /**

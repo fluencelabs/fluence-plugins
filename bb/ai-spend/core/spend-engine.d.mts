@@ -288,7 +288,9 @@ export function scanClineRooUsage(options?: {
   catalog?: Array<Record<string, unknown>>;
   sinceMs?: number;
 }): Array<Record<string, unknown>>;
-export function buildSpendReport(options?: {
+export interface UsageOptions {
+  /** The key to use, or null for none. Left out, the engine looks for one itself. */
+  apiKey?: string | null;
   settingApiKey?: string | null;
   baseUrl?: string;
   now?: Date | number;
@@ -297,6 +299,7 @@ export function buildSpendReport(options?: {
   homeDir?: string;
   opencodeDbPath?: string;
   opencodeConfigPath?: string;
+  opencodeConfig?: Record<string, unknown> | null;
   clineStorageDirs?: Array<string | { dir: string; tool?: string }>;
   claudeProjectsDir?: string;
   claudeCredentialsPath?: string;
@@ -305,7 +308,29 @@ export function buildSpendReport(options?: {
   fetchImpl?: FetchLike;
   execFileImpl?: ExecFileLike;
   bypassCatalogCache?: boolean;
-}): Promise<SpendReport>;
+}
+export interface Usage {
+  now: Date;
+  timeZone: string;
+  bounds: Record<PeriodKey, PeriodBound>;
+  baseUrl: string;
+  apiKey: string | null;
+  catalog: Array<Record<string, unknown>>;
+  fluenceData: {
+    summaries: Record<PeriodKey, Record<string, unknown> | null>;
+    keyReport: Record<string, unknown> | null;
+    balanceUsd: number | null;
+  } | null;
+  planByTool: Record<string, string>;
+  externalEntries: Array<Record<string, unknown>>;
+  subscriptionEntries: Array<Record<string, unknown>>;
+  /** Every answer served through a gateway, before the account's own share is taken out. */
+  gatewayEntries: Array<Record<string, unknown>>;
+  fluenceActivity: Array<Record<string, unknown>>;
+}
+export function collectUsage(options?: UsageOptions): Promise<Usage>;
+export function spendReport(usage: Usage): SpendReport;
+export function buildSpendReport(options?: UsageOptions): Promise<SpendReport>;
 export function buildThreadReceipt(options: {
   threadId: string;
   threadInfo?: {

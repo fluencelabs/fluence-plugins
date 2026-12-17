@@ -1,5 +1,4 @@
 import { statSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
 import { setImmediate } from "node:timers/promises";
 
 // Keep only usage metadata in memory. An active SQLite log can change before
@@ -48,7 +47,9 @@ function fields(bytes, wanted) {
   return result;
 }
 
-function readConversation(filePath) {
+async function readConversation(filePath) {
+  // Loaded here because the CLI also runs on Node 20, which has no SQLite.
+  const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(filePath, { readOnly: true });
   const models = new Map();
   const calls = [];
@@ -111,7 +112,7 @@ export async function readAntigravityCalls(files) {
       const version = [size, mtimeMs, wal?.size, wal?.mtimeMs].join(":");
       if (snapshot?.version !== version) {
         if (++opened % 12 === 0) await setImmediate();
-        snapshot = { version, ...readConversation(filePath) };
+        snapshot = { version, ...await readConversation(filePath) };
         conversations.set(filePath, snapshot);
       }
     } catch {
