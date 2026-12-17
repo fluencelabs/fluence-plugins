@@ -10,9 +10,15 @@ Saved shows the difference between Fluence charges and reference prices. Can sav
 
 The thread header shows a receipt when the client provides enough metered usage data.
 
+## Share
+
+Share opens X, Facebook or Threads with a link to a public card for the selected period, or copies the link. The card shows what the widget shows: token totals, subscriptions with plan names, metered API costs and daily activity.
+
 ## Data access
 
 The plugin reads supported local session files and databases for Claude Code, Codex, OpenCode, Antigravity, Gemini CLI, Grok, Cline and Roo Code. It stores a usage index on the device. It does not send prompts to Fluence or run inference.
+
+A shared link holds the card’s figures in its address. Anyone with the link can read them. Custom API names appear as “Other API”. Nothing is uploaded when you create a link.
 
 It requests model pricing from Fluence. To include account usage, it can read a key from plugin settings, the FLUENCE_API_KEY environment variable, macOS Keychain or an OpenCode configuration. The configured API endpoint receives the key for authenticated requests. Use a key with read-only usage access.
 

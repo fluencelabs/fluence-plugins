@@ -88,14 +88,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.fl-mark-bg {
-  fill: var(--c-mark-bg);
-}
-
-.fl-mark-fg {
-  fill: var(--c-mark-fg);
-}
-
 .fl-page-scroll {
   height: 100%;
   min-height: 0;
@@ -322,6 +314,40 @@
   align-items: center;
   gap: 12px;
   margin-left: auto;
+}
+
+.fl-share {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--c-muted);
+  font-size: var(--text-xs);
+}
+
+.fl-share-label {
+  margin-right: 4px;
+}
+
+.fl-share-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.fl-share-btn:hover {
+  background: var(--c-bg2);
+  color: var(--c-fg);
+}
+
+.fl-share-btn .fl-copy-ico {
+  color: inherit;
 }
 
 .fl-info-wrap {
