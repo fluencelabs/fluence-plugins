@@ -19,6 +19,7 @@ import {
   clearCatalogCache,
   clearFileScanCache,
   DEFAULT_BASE_URL,
+  FLUENCE_SIGNUP_URL,
 } from "./core/spend-engine.mjs";
 
 export { rpcContract };
@@ -271,6 +272,16 @@ export default async function plugin(bb: BbPluginApi) {
   bb.rpc.register(rpcContract, {
     getSpendReport: async () => loadSpendReport(false),
     getThreadReceipt: async ({ threadId }) => loadThreadReceipt(threadId, false),
+    createShareLink: async ({ payload }) => {
+      const response = await fetch(new URL("/s/new", FLUENCE_SIGNUP_URL), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ card: payload }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok) throw new Error(`Fluence could not save the card (HTTP ${response.status})`);
+      return rpcContract.createShareLink.output.parse(await response.json());
+    },
   });
 
   bb.cli.register(
