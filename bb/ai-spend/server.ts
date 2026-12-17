@@ -7,19 +7,23 @@ import {
 import { z } from "zod";
 import { isCurrentCalendar } from "./calendar.js";
 import {
+  rankingSchema,
   rpcContract,
   spendReportSchema,
   type PeriodKeyDto,
+  type RankingDto,
   type SpendReportDto,
   type ThreadReceiptDto,
 } from "./contract.js";
+import { claimJoin, leaveRanking, rankingState, RANKING_URL, readSource, startJoin } from "./core/ranking.mjs";
 import {
-  buildSpendReport,
   buildThreadReceipt,
   clearCatalogCache,
   clearFileScanCache,
+  collectUsage,
   DEFAULT_BASE_URL,
-  FLUENCE_SIGNUP_URL,
+  spendReport,
+  type Usage,
 } from "./core/spend-engine.mjs";
 
 export { rpcContract };
@@ -29,6 +33,11 @@ const RECEIPT_CACHE_TTL_MS = 10_000;
 const KV_REPORT_KEY = "last-spend-report:v7";
 const SPEND_UPDATED_CHANNEL = "spend-updated";
 const THREAD_SPEND_UPDATED_CHANNEL = "thread-spend-updated";
+const RANKING_UPDATED_CHANNEL = "ranking-updated";
+/** A linked machine sends its totals at least this often, even with no thread running. */
+const RANKING_EVERY_MS = 60 * 60_000;
+const JOIN_POLL_MS = 3_000;
+const JOIN_EXPIRES_MS = 15 * 60_000;
 
 function formatSummaryText(report: SpendReportDto, periodKey: PeriodKeyDto): string {
   const period = report.periods[periodKey];
@@ -76,6 +85,13 @@ function formatSummaryText(report: SpendReportDto, periodKey: PeriodKeyDto): str
   }
 
   return lines.join("\n");
+}
+
+function rankingText(ranking: RankingDto): string {
+  if (ranking.state === "closed") return "The ranking is not open yet.";
+  if (ranking.state === "offer") return `You'd be #${ranking.rank} of ${ranking.people + 1}. Join with: bb ai-spend ranking --join`;
+  if (ranking.review) return "Your totals are in review.";
+  return ranking.rank === null ? "No usage in 30 days yet." : `#${ranking.rank} of ${ranking.people}${ranking.url ? `: ${ranking.url}` : ""}`;
 }
 
 function formatThreadReceiptText(receipt: ThreadReceiptDto): string {
@@ -154,17 +170,19 @@ export default async function plugin(bb: BbPluginApi) {
     const promise = (async () => {
       const nowMs = Date.now();
       const { apiKey, baseUrl } = await settings.get();
-      const report = await buildSpendReport({
+      const usage = await collectUsage({
         settingApiKey: apiKey ?? null,
         baseUrl: baseUrl || DEFAULT_BASE_URL,
         now: new Date(nowMs),
       });
+      const report = spendReport(usage) as SpendReportDto;
       if (!disposed) {
         cachedReport = { at: nowMs, report };
         reportDirty = false;
         void persistReportSnapshot(report);
         bb.rpc.experimental_invalidate(["spend-report"]);
         bb.realtime.publish(SPEND_UPDATED_CHANNEL, { reason });
+        void updateRanking(usage, report, reason === "joined");
       }
       return report;
     })();
@@ -175,6 +193,53 @@ export default async function plugin(bb: BbPluginApi) {
     void promise.then(clearRefresh, clearRefresh);
     return promise;
   }
+
+  // The ranking of vibe coders. Nothing about this machine leaves it before its owner joins: until then the widget reads
+  // public numbers only.
+  let ranking: RankingDto = { state: "closed" };
+  let joinTimer: ReturnType<typeof setTimeout> | null = null;
+
+  async function updateRanking(usage: Usage, report: SpendReportDto, force: boolean): Promise<void> {
+    try {
+      const next = rankingSchema.parse(await rankingState({ usage, report, force }));
+      if (disposed) return;
+      const changed = JSON.stringify(next) !== JSON.stringify(ranking);
+      ranking = next;
+      if (!changed) return;
+      bb.rpc.experimental_invalidate(["ranking"]);
+      bb.realtime.publish(RANKING_UPDATED_CHANNEL, {});
+    } catch {
+      // Fluence is unreachable: the last place stays and the next refresh asks again.
+    }
+  }
+
+  /** Waits for the browser to finish joining, then sends this machine's totals at once. */
+  function awaitJoin(link: { code: string; secret: string }, until: number): void {
+    if (joinTimer) clearTimeout(joinTimer);
+    joinTimer = setTimeout(async () => {
+      if (disposed || Date.now() > until) return;
+      const linked = await claimJoin(link).catch((error: { status?: number }) => {
+        // The link is over, or was replaced by a newer one.
+        if (error.status === 410) until = 0;
+        return false;
+      });
+      if (linked) void (refreshInFlight ?? Promise.resolve()).then(() => refreshSpendReportInBackground("joined")).catch(() => {});
+      else awaitJoin(link, until);
+    }, JOIN_POLL_MS);
+  }
+
+  async function joinRanking(): Promise<{ url: string }> {
+    const { url, code, secret } = await startJoin({ client: "bb", report: await loadSpendReport() });
+    awaitJoin({ code, secret }, Date.now() + JOIN_EXPIRES_MS);
+    return { url };
+  }
+
+  const rankingTimer = setInterval(() => {
+    void refreshSpendReportInBackground("hourly").catch(() => {
+      // Retry at the next hour or thread.
+    });
+  }, RANKING_EVERY_MS);
+  rankingTimer.unref?.();
 
   async function loadSpendReport(force = false): Promise<SpendReportDto> {
     if (force) {
@@ -272,10 +337,14 @@ export default async function plugin(bb: BbPluginApi) {
   bb.rpc.register(rpcContract, {
     getSpendReport: async () => loadSpendReport(false),
     getThreadReceipt: async ({ threadId }) => loadThreadReceipt(threadId, false),
+    getRanking: async () => ranking,
+    joinRanking,
     createShareLink: async ({ payload }) => {
-      const response = await fetch(new URL("/s/new", FLUENCE_SIGNUP_URL), {
+      const { token } = readSource();
+      const response = await fetch(new URL("/s/new", RANKING_URL), {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        // From a linked machine the card shows its owner's name and place.
+        headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
         body: JSON.stringify({ card: payload }),
         signal: AbortSignal.timeout(15_000),
       });
@@ -329,6 +398,24 @@ export default async function plugin(bb: BbPluginApi) {
             };
           },
         }),
+        ranking: cliCommand({
+          summary: "Show your place among the vibe coders, join, or take this machine out",
+          options: {
+            join: { type: "boolean", description: "Join from this machine; prints the page to finish on" },
+            leave: { type: "boolean", description: "Remove this machine and everything it sent" },
+          },
+          async run(input) {
+            if (input.options.leave) {
+              const left = await leaveRanking();
+              await loadSpendReport(true);
+              return { exitCode: 0, stdout: left ? "This machine left the ranking and its totals are deleted." : "This machine is not in the ranking." };
+            }
+            if (input.options.join) return { exitCode: 0, stdout: `Finish joining: ${(await joinRanking()).url}` };
+            await loadSpendReport(true);
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+            return { exitCode: 0, stdout: rankingText(ranking) };
+          },
+        }),
         thread: cliCommand({
           summary: "Show thread-only API spend and prompt-cache receipt",
           positionals: [
@@ -379,6 +466,8 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.onDispose(() => {
     disposed = true;
+    clearInterval(rankingTimer);
+    if (joinTimer) clearTimeout(joinTimer);
     cachedReport = null;
     refreshInFlight = null;
     receiptCache.clear();

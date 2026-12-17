@@ -14,9 +14,13 @@ The thread header shows a receipt when the client provides enough metered usage 
 
 Share opens X, Facebook or Threads with a link to a public card for the selected period, or copies the link. The card shows what the widget shows, in the colors of your BB theme: token totals, subscriptions with plan names, metered API costs and daily activity.
 
+## Top 100 vibe coders
+
+Once the ranking is open, the widget shows the place your tokens would take and lets you join. Nothing is sent before you join. After that, this machine sends daily totals: tool, plan, model, API provider, tokens and API cost. It never sends prompts, code or file names. Leaving deletes everything it sent.
+
 ## Data access
 
-The plugin reads supported local session files and databases for Claude Code, Codex, OpenCode, Antigravity, Gemini CLI, Grok, Cline and Roo Code. It stores a usage index on the device. It does not send prompts to Fluence or run inference.
+The plugin reads supported local session files and databases for Claude Code, Codex, OpenCode, Antigravity, Gemini CLI, Grok, Cline and Roo Code. It stores a usage index on the device. It does not send prompts to Fluence or run inference. Daily totals leave the device only after you join the Top 100.
 
 When you pick a network or copy the link, the plugin saves the card’s figures and colors at Fluence under a short link. Anyone with the link can read them. Custom API names appear as “Other API”.
 
@@ -27,4 +31,5 @@ It requests model pricing from Fluence. To include account usage, it can read a 
 ```sh
 bb ai-spend summary --period 7d
 bb ai-spend thread <threadId>
+bb ai-spend ranking
 ```

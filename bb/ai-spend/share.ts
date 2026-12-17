@@ -1,8 +1,9 @@
+import { APIS, apiCode, FAMILIES, familyCode, PLANS, toolCode, TOOLS, type CodeEntry as Entry } from "./core/codes.mjs";
 import { formatShortDateUtc, formatTokens, formatUsd } from "./core/format.mjs";
 
 /*
   A shared card is one line of text: v2_<period>.<totals>.<subscriptions>.<apis>.<icons>.<day>.<grid>.<theme>.
-  Only numbers, colours and codes from the tables below go in, so a private gateway, a path or a repository name
+  Only numbers, colours and the codes of core/codes.mjs go in, so a private gateway, a path or a repository name
   never reaches a public link. The site keeps the line under a short id and decodes it for the page and its image.
 */
 
@@ -14,82 +15,6 @@ export const PERIOD_LABELS: Record<SharePeriod, string> = {
   "30d": "30d",
   "7d": "7d",
   today: "Today",
-};
-
-type Entry = readonly [id: string, name: string];
-
-/** Coding tools by code. `xx` stands for any tool outside the table. */
-const TOOLS: Record<string, Entry> = {
-  cx: ["codex", "Codex"],
-  cl: ["claude", "Claude Code"],
-  ag: ["antigravity", "Antigravity"],
-  gm: ["gemini", "Gemini CLI"],
-  gk: ["grok", "Grok"],
-  oc: ["opencode", "OpenCode"],
-  cp: ["copilot", "Copilot"],
-  cn: ["cline", "Cline"],
-  rc: ["roo-code", "Roo Code"],
-  xx: ["other", "Other"],
-};
-
-/** Metered APIs by code. `xx` stands for any API outside the table. */
-const APIS: Record<string, Entry> = {
-  fc: ["fluence", "Fluence"],
-  jp: ["justprosh", "JustProsh"],
-  or: ["openrouter", "OpenRouter"],
-  ds: ["deepseek", "DeepSeek API"],
-  an: ["anthropic-api", "Anthropic API"],
-  oa: ["openai-native", "OpenAI API"],
-  tg: ["together", "Together"],
-  fw: ["fireworks", "Fireworks"],
-  gq: ["groq", "Groq"],
-  ms: ["mistral", "Mistral"],
-  xa: ["xai", "xAI"],
-  pp: ["perplexity", "Perplexity"],
-  cb: ["cerebras", "Cerebras"],
-  sn: ["sambanova", "SambaNova"],
-  di: ["deepinfra", "DeepInfra"],
-  nv: ["novita", "Novita"],
-  sf: ["siliconflow", "SiliconFlow"],
-  nb: ["nebius", "Nebius"],
-  hb: ["hyperbolic", "Hyperbolic"],
-  ps: ["parasail", "Parasail"],
-  bt: ["baseten", "Baseten"],
-  rp: ["replicate", "Replicate"],
-  mn: ["moonshot", "Moonshot"],
-  zh: ["zhipu", "Zhipu"],
-  zi: ["zai", "Z.ai"],
-  dc: ["dashscope", "DashScope"],
-  al: ["alibaba", "Alibaba"],
-  vl: ["volcengine", "Volcengine"],
-  mm: ["minimax", "MiniMax"],
-  xx: ["other", "Other API"],
-};
-
-const API_ALIASES: Record<string, string> = {
-  "fluence-anthropic": "fluence",
-  anthropic: "anthropic-api",
-  togetherai: "together",
-  "fireworks-ai": "fireworks",
-};
-
-const PLANS = ["Plan", "Free", "Plus", "Pro", "Max", "Team", "Enterprise", "Ultra", "—"] as const;
-
-const FAMILIES: Record<string, string> = {
-  a: "Anthropic",
-  b: "DeepSeek",
-  c: "GLM",
-  d: "GPT",
-  e: "Gemini",
-  f: "Gemma",
-  g: "Grok",
-  h: "Kimi",
-  i: "Llama",
-  j: "MiMo",
-  k: "MiniMax",
-  l: "Mistral",
-  m: "Other",
-  n: "Qwen",
 };
 
 export const GRID_CELLS = 364;
@@ -207,13 +132,6 @@ export interface SharedCard {
   tools: string[];
 }
 
-function codeOf(table: Record<string, Entry>, id: string): string {
-  return Object.keys(table).find((code) => table[code][0] === id) ?? "xx";
-}
-
-const toolCode = (id: string) => codeOf(TOOLS, id);
-const apiCode = (id: string) => codeOf(APIS, API_ALIASES[id] ?? id);
-
 function count(value: number, max: number): number {
   return Number.isFinite(value) && value > 0 ? Math.min(max, Math.round(value)) : 0;
 }
@@ -236,14 +154,12 @@ function mergeRows<T extends { id: string }>(rows: T[], code: (id: string) => st
 /** Days as digits of one number, newest last, so the empty days at the start cost nothing. */
 function encodeGrid(grid: ShareReport["activityGrid"]): string {
   if (grid.length !== GRID_CELLS || !grid.some((day) => day.level > 0)) return "0";
-  const letterOf = (family: string | null) =>
-    Object.keys(FAMILIES).find((letter) => FAMILIES[letter] === family) ?? "m";
-  const used = [...new Set(grid.filter((day) => day.level > 0).map((day) => letterOf(day.dominantFamily)))].sort();
+  const used = [...new Set(grid.filter((day) => day.level > 0).map((day) => familyCode(day.dominantFamily)))].sort();
   const radix = BigInt(1 + used.length * LEVELS);
   let packed = BigInt(0);
   for (const day of grid) {
     const level = Math.max(0, Math.min(LEVELS, Math.round(day.level)));
-    const digit = level === 0 ? 0 : 1 + used.indexOf(letterOf(day.dominantFamily)) * LEVELS + (level - 1);
+    const digit = level === 0 ? 0 : 1 + used.indexOf(familyCode(day.dominantFamily)) * LEVELS + (level - 1);
     packed = packed * radix + BigInt(digit);
   }
   const lastDay = Math.round(Date.parse(`${grid[GRID_CELLS - 1].date}T00:00:00.000Z`) / DAY_MS);
@@ -264,7 +180,7 @@ function decodeTheme(raw: string | undefined): CardTheme {
 export function encodeShare(report: ShareReport, key: SharePeriod, theme: CardTheme = DEFAULT_THEME): string {
   const period = report.periods[key];
   const subscriptions = mergeRows(period.subscriptionRows, toolCode, (a, b) => ({ ...a, tokens: a.tokens + b.tokens }))
-    .map(([code, row]) => `${code}-${b36(row.tokens)}-${Math.max(0, (PLANS as readonly string[]).indexOf(row.planLabel))}`);
+    .map(([code, row]) => `${code}-${b36(row.tokens)}-${Math.max(0, PLANS.indexOf(row.planLabel))}`);
   const apis = mergeRows(period.meteredApiRows, apiCode, (a, b) => ({
     ...a,
     tokens: a.tokens + b.tokens,
@@ -471,20 +387,4 @@ export function shareSummary(period: SharePeriod, card: Pick<CardPeriod, "totalT
   return `AI Spend, ${PERIOD_LABELS[period].toLowerCase()}: ${card.totalTokensLabel} tokens, ${card.apiSpendLabel} API spend`;
 }
 
-export const SHARE_TARGETS = ["x", "facebook", "threads"] as const;
-export type ShareTarget = (typeof SHARE_TARGETS)[number];
-
-/** Post windows read "+" literally in places, so a space is %20. */
-const query = (params: Record<string, string>) => new URLSearchParams(params).toString().replaceAll("+", "%20");
-
-/** The page that saves a card and goes on to a network's post window with the short link. */
-export function shareHref(origin: string, payload: string, target: ShareTarget): string {
-  return `${origin}/s/new?${query({ to: target, card: payload })}`;
-}
-
-/** A network's post window. */
-export function postHref(target: ShareTarget, link: string, text: string): string {
-  if (target === "x") return `https://x.com/intent/post?${query({ text, url: link })}`;
-  if (target === "facebook") return `https://www.facebook.com/sharer/sharer.php?${query({ u: link })}`;
-  return `https://www.threads.com/intent/post?${query({ text, url: link })}`;
-}
+export { postHref, shareHref, SHARE_TARGETS, type ShareTarget } from "./post-links";

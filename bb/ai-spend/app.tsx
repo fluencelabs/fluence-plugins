@@ -6,6 +6,7 @@ import {
   experimental_InfoSection as InfoSection,
   experimental_THREAD_INFO_SECTION_GROUPS,
   UrlLink,
+  useBbNavigate,
   useRealtime,
   useRealtimeConnectionState,
   useRpc,
@@ -13,13 +14,15 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import type {
   PeriodKeyDto,
+  RankingDto,
   rpcContract,
   SpendReportDto,
   ThreadReceiptDto,
 } from "./contract.js";
 import { isCurrentCalendar } from "./calendar.js";
-import { DailyActivity, SpendOverview, SpendTables, TokenBreakdown } from "./card";
+import { DailyActivity, RankMove, RankStat, SpendOverview, SpendTables, TokenBreakdown } from "./card";
 import { FluenceMark } from "./logos";
+import { postHref } from "./post-links";
 import { DEFAULT_THEME, encodeShare, PERIOD_LABELS, SHARE_TARGETS, shareHref, type CardTheme, type ShareTarget } from "./share";
 import { readCardTheme } from "./theme";
 import "./app.css";
@@ -364,6 +367,45 @@ function useThreadReceiptData(threadId: string) {
   return receipt;
 }
 
+/** The member's place, read again whenever the server has a newer one. */
+function useRanking(): RankingDto {
+  const rpc = useRpc<typeof rpcContract>();
+  const [ranking, setRanking] = useState<RankingDto>({ state: "closed" });
+  const load = useCallback(() => {
+    rpc.call("getRanking", null).then(setRanking, () => {
+      // Keep the last place on a transient failure.
+    });
+  }, [rpc]);
+  useEffect(() => load(), [load]);
+  useRealtime("ranking-updated", load);
+  return ranking;
+}
+
+/** The place beside the tokens, or the place they would take and the way to join. */
+function RankingStat({ ranking }: { ranking: RankingDto }) {
+  const rpc = useRpc<typeof rpcContract>();
+  const navigate = useBbNavigate();
+  const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
+  if (ranking.state === "closed") return null;
+  if (ranking.state === "joined") {
+    if (ranking.review) return <div className="fl-stat"><span><strong>In review</strong></span><span className="fl-moves">Top 100</span></div>;
+    if (ranking.rank === null) return null;
+    return (
+      <RankStat place={{ ...ranking, rank: ranking.rank }} link={(moves) => ranking.url
+        ? <UrlLink href={ranking.url} target="_blank" rel="noopener noreferrer">{moves}</UrlLink> : moves} />
+    );
+  }
+  return (
+    <div className="fl-stat">
+      <span>You’d be <strong>#{ranking.rank.toLocaleString("en-US")}</strong></span>
+      <button type="button" className="fl-join" disabled={state === "busy"} onClick={() => {
+        setState("busy");
+        rpc.call("joinRanking", null).then(({ url }) => { navigate.openUrl(url); setState("idle"); }, () => setState("failed"));
+      }}>{state === "failed" ? "Could not reach Fluence. Try again" : "Join the ranking ↗"}</button>
+    </div>
+  );
+}
+
 const SHARE_ICONS: Record<ShareTarget, string> = {
   x: "M14.234 10.162 22.977 0h-2.072l-7.591 8.824L7.251 0H.258l9.168 13.343L.258 24H2.33l8.016-9.318L16.749 24h6.993zm-2.837 3.299-.929-1.329L3.076 1.56h3.182l5.965 8.532.929 1.329 7.754 11.09h-3.182z",
   facebook: "M9.101 23.691v-7.98H6.627v-3.667h2.474v-1.58c0-4.085 1.848-5.978 5.858-5.978.401 0 .955.042 1.468.103a8.68 8.68 0 0 1 1.141.195v3.325a8.623 8.623 0 0 0-.653-.036 26.805 26.805 0 0 0-.733-.009c-.707 0-1.259.096-1.675.309a1.686 1.686 0 0 0-.679.622c-.258.42-.374.995-.374 1.752v1.297h3.919l-.386 2.103-.287 1.564h-3.246v8.245C19.396 23.238 24 18.179 24 12.044c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.628 3.874 10.35 9.101 11.647Z",
@@ -376,11 +418,15 @@ const SHARE_LABELS: Record<ShareTarget, string> = {
   threads: "Share on Threads",
 };
 
-/** Shares the open period in the widget's own colours. Fluence saves the card when the reader picks a target. */
-function ShareRow({ report, periodKey }: { report: SpendReportDto; periodKey: PeriodKeyDto }) {
+/**
+ * Shares the open period in the widget's own colours. Fluence saves the card when the reader picks a target; from a linked
+ * machine the plugin saves it first, so the card carries its owner's name and place.
+ */
+function ShareRow({ report, periodKey, linked }: { report: SpendReportDto; periodKey: PeriodKeyDto; linked: boolean }) {
   const rpc = useRpc<typeof rpcContract>();
   const rowRef = useRef<HTMLSpanElement | null>(null);
   const [theme, setTheme] = useState<CardTheme>(DEFAULT_THEME);
+  const navigate = useBbNavigate();
   const [copy, setCopy] = useState<"idle" | "busy" | "copied" | "failed">("idle");
   const payload = useMemo(() => encodeShare(report, periodKey, theme), [report, periodKey, theme]);
   const origin = new URL(report.signupUrl).origin;
@@ -425,6 +471,10 @@ function ShareRow({ report, periodKey }: { report: SpendReportDto; periodKey: Pe
           rel="noopener noreferrer"
           title={SHARE_LABELS[target]}
           aria-label={SHARE_LABELS[target]}
+          onClick={linked ? (event) => {
+            event.preventDefault();
+            rpc.call("createShareLink", { payload }).then(({ url, text }) => navigate.openUrl(postHref(target, url, text)), () => setCopy("failed"));
+          } : undefined}
         >
           <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d={SHARE_ICONS[target]} />
@@ -454,6 +504,7 @@ function AgentUsageSpendWidget({
   persistDensity?: boolean;
 }) {
   const { report, error } = useSpendReportData();
+  const ranking = useRanking();
   const [density, setDensityState] = useState<ViewDensity>(() =>
     readInitialDensity(defaultDensity, persistDensity),
   );
@@ -538,6 +589,9 @@ function AgentUsageSpendWidget({
                 <span className="fl-folded-totals">
                   <span>
                     <strong>{summary.totalTokensLabel}</strong> tokens
+                    {ranking.state === "joined" && ranking.rank !== null && !ranking.review ? (
+                      <span className="fl-folded-rank"><strong>#{ranking.rank.toLocaleString("en-US")}</strong> <RankMove now={ranking.rank} then={ranking.rank_7} /></span>
+                    ) : null}
                   </span>
                   <span>
                     <strong>{summary.apiSpendLabel}</strong> API<span className="fl-spend-label"> spend</span>
@@ -590,7 +644,7 @@ function AgentUsageSpendWidget({
             ))}
           </div>
           <div className="fl-w-head-right">
-            <ShareRow report={report} periodKey={periodKey} />
+            <ShareRow report={report} periodKey={periodKey} linked={ranking.state === "joined"} />
             <span
               ref={infoWrapRef}
               className="fl-info-wrap"
@@ -631,6 +685,7 @@ function AgentUsageSpendWidget({
 
         <SpendOverview
           period={period}
+          rank={<RankingStat ranking={ranking} />}
           savingLink={(label) => (
             <UrlLink href={report.signupUrl} target="_blank" rel="noopener noreferrer">
               {label}

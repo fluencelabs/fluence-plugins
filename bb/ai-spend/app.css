@@ -454,6 +454,63 @@
   text-decoration: underline;
 }
 
+/* The place in the ranking, beside the tokens. */
+.fl-moves {
+  display: inline-flex;
+  gap: 10px;
+  font-size: var(--text-xs);
+  color: var(--muted-foreground);
+}
+
+.fl-moves > span,
+.fl-move {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.fl-move[data-up="true"] {
+  color: var(--c-positive);
+}
+
+.fl-move[data-up="false"] {
+  color: var(--c-warning);
+}
+
+.fl-stat a:has(.fl-moves) {
+  color: inherit;
+  text-decoration: none;
+}
+
+.fl-stat a:hover .fl-moves {
+  text-decoration: underline;
+}
+
+.fl-folded-rank {
+  margin-left: 12px;
+}
+
+.fl-join {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary, #5b8bff);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.fl-join:hover {
+  text-decoration: underline;
+}
+
+.fl-join:disabled {
+  color: var(--muted-foreground);
+  cursor: default;
+  text-decoration: none;
+}
+
 /* 52 weeks, one column per week. */
 .fl-activity {
   container-type: inline-size;
