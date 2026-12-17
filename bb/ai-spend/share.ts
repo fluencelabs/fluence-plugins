@@ -441,7 +441,7 @@ export function decodeShare(payload: string): SharedCard | null {
           id: row.id,
           name: row.name,
           tokensLabel: formatTokens(row.tokens),
-          paidLabel: formatUsd(row.paidCents / 100),
+          paidLabel: row === fluence || row.paidCents > 0 ? formatUsd(row.paidCents / 100) : "–",
           deltaLabel: row.deltaCents > 0 ? `${row === fluence ? "-" : ""}${formatUsd(row.deltaCents / 100)}` : "",
           isSaved: row === fluence,
         })),
