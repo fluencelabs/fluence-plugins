@@ -188,6 +188,23 @@ export const threadReceiptSchema = z.object({
   cachedLabel: z.string(),
 });
 
+/** The member's place among the vibe coders, the place they would take, or nothing while the ranking is closed. */
+export const rankingSchema = z.discriminatedUnion("state", [
+  z.object({
+    state: z.literal("joined"),
+    listed: z.boolean(),
+    review: z.boolean(),
+    rank: z.number().nullable(),
+    rank_7: z.number().nullable(),
+    rank_30: z.number().nullable(),
+    people: z.number(),
+    tokens: z.number(),
+    url: z.string().nullable(),
+  }),
+  z.object({ state: z.literal("offer"), rank: z.number(), people: z.number() }),
+  z.object({ state: z.literal("closed") }),
+]);
+
 export const rpcContract = defineRpcContract({
   getSpendReport: {
     input: z.null(),
@@ -196,6 +213,16 @@ export const rpcContract = defineRpcContract({
   },
   createShareLink: {
     input: z.object({ payload: z.string().max(1703) }).strict(),
+    output: z.object({ url: z.url(), text: z.string() }),
+  },
+  getRanking: {
+    input: z.null(),
+    output: rankingSchema,
+    tags: () => ["ranking"],
+  },
+  /** Starts joining from this machine and answers the page to finish on. */
+  joinRanking: {
+    input: z.null(),
     output: z.object({ url: z.url() }),
   },
   getThreadReceipt: {
@@ -211,4 +238,5 @@ export type PeriodKeyDto = z.infer<typeof periodKeySchema>;
 export type ThreadReceiptDto = z.infer<typeof threadReceiptSchema>;
 export type MeteredApiRowDto = z.infer<typeof meteredApiRowSchema>;
 export type SubscriptionRowDto = z.infer<typeof subscriptionRowSchema>;
+export type RankingDto = z.infer<typeof rankingSchema>;
 export type ActivityGridDayDto = z.infer<typeof activityGridDaySchema>;

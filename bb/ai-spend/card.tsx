@@ -18,8 +18,40 @@ export function TokenBreakdown({ period }: { period: CardPeriod }) {
   );
 }
 
-export function SpendOverview({ period, savingLink }: {
+/** A place and where it was: up is a smaller number, null is somebody new. */
+export interface CardPlace {
+  rank: number;
+  rank_7: number | null;
+  rank_30: number | null;
+  people: number;
+}
+
+export function RankMove({ now, then }: { now: number; then: number | null }) {
+  if (then === null) return <span className="fl-move">New</span>;
+  const change = then - now;
+  if (change === 0) return <span className="fl-move" aria-label="No change">–</span>;
+  return (
+    <span className="fl-move" data-up={change > 0} aria-label={`${change > 0 ? "Up" : "Down"} ${Math.abs(change)}`}>
+      <svg width="8" height="7" viewBox="0 0 8 7" fill="currentColor" aria-hidden="true"><path d={change > 0 ? "M4 0l4 7H0z" : "M4 7L0 0h8z"} /></svg>
+      {Math.abs(change)}
+    </span>
+  );
+}
+
+/** The member's place among the vibe coders. `link` wraps the second line in the surface's own link to their page. */
+export function RankStat({ place, link = (moves) => moves }: { place: CardPlace; link?: (moves: ReactNode) => ReactNode }) {
+  return (
+    <div className="fl-stat">
+      <span><strong>#{place.rank.toLocaleString("en-US")}</strong> of {place.people.toLocaleString("en-US")}</span>
+      {link(<span className="fl-moves"><span>7 d <RankMove now={place.rank} then={place.rank_7} /></span><span>30 d <RankMove now={place.rank} then={place.rank_30} /></span></span>)}
+    </div>
+  );
+}
+
+export function SpendOverview({ period, rank, savingLink }: {
   period: CardPeriod;
+  /** The member's place in the ranking, between tokens and subscriptions. */
+  rank?: ReactNode;
   /** Wraps "via Fluence" in the surface's own link. */
   savingLink: (label: string) => ReactNode;
 }) {
@@ -31,6 +63,7 @@ export function SpendOverview({ period, savingLink }: {
         <span><strong>{period.totalTokensLabel}</strong> tokens</span>
         <TokenBreakdown period={period} />
       </div>
+      {rank}
       {period.subscriptionRows ? (
         <div className="fl-stat">
           <span>
