@@ -17,7 +17,7 @@ bb plugin install 'git:https://github.com/fluencelabs/fluence-plugins.git@^0.1.0
 
 ### VS Code and Cursor
 
-[Download Fluence Agent API Spend 0.3.0](https://github.com/fluencelabs/fluence-plugins/releases/download/ai-spend%2Fv0.1.4/fluence-spend-0.3.0.vsix) and choose **Extensions: Install from VSIX**.
+[Download Fluence Agent API Spend 0.3.1](https://github.com/fluencelabs/fluence-plugins/releases/download/ai-spend%2Fv0.1.6/fluence-spend-0.3.1.vsix) and choose **Extensions: Install from VSIX**.
 
 ## MCP prerequisite
 
