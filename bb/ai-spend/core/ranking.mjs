@@ -7,7 +7,7 @@ import { apiCode, familyCode, toolCode } from "./codes.mjs";
 import { localDayString, matchCatalogModel, shiftUtcDay } from "./spend-engine.mjs";
 
 /*
-  The ranking of vibe coders, the machine's side (docs/specs/vibe-coder-ranking.md): daily totals go out once the member
+  The ranking of AI builders, the machine's side (docs/specs/vibe-coder-ranking.md): daily totals go out once the member
   joined from this machine, and only then. A row holds a day, a tool code, a way of paying, a catalog model or its family,
   token counts and money. Prompts, answers, paths, repository names, hostnames and private gateway names never leave.
 */
