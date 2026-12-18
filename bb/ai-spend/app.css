@@ -424,7 +424,7 @@
 }
 
 .fl-stat > .fl-token-split,
-.fl-stat-saving > :last-child {
+.fl-stat-fluence > :last-child {
   font-size: var(--text-xs);
   color: var(--muted-foreground);
 }
@@ -435,78 +435,62 @@
   color: var(--foreground);
 }
 
-.fl-stat-saving > span:first-child {
+/* The last figure ends at the card's edge, so its two numbers stand one above the other. */
+.fl-stat-fluence {
+  justify-items: end;
+  text-align: right;
+}
+
+.fl-stat-fluence > a:first-child {
+  display: inline-flex;
+}
+
+.fl-fluence {
   display: inline-flex;
   align-items: center;
+  height: 18px;
   gap: 4px;
   color: var(--c-warning);
 }
 
-.fl-stat-saving[data-saved="true"] > span:first-child {
+.fl-stat-fluence[data-saved="true"] .fl-fluence {
   color: var(--c-positive);
 }
 
-.fl-stat-saving a {
-  text-decoration: none;
+.fl-stat-fluence:not([data-saved]) .fl-fluence {
+  color: inherit;
 }
 
-.fl-stat-saving a:hover {
-  text-decoration: underline;
-}
-
-/* The place in the ranking, beside the tokens. */
-.fl-moves {
-  display: inline-flex;
-  gap: 10px;
-  font-size: var(--text-xs);
-  color: var(--muted-foreground);
-}
-
-.fl-moves > span,
-.fl-move {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-}
-
-.fl-move[data-up="true"] {
-  color: var(--c-positive);
-}
-
-.fl-move[data-up="false"] {
-  color: var(--c-warning);
-}
-
-.fl-stat a:has(.fl-moves) {
+.fl-stat-fluence a {
   color: inherit;
   text-decoration: none;
 }
 
-.fl-stat a:hover .fl-moves {
-  text-decoration: underline;
-}
-
-.fl-folded-rank {
-  margin-left: 12px;
-}
-
-.fl-join {
-  justify-self: start;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--primary, #5b8bff);
-  font: inherit;
-  font-size: var(--text-xs);
-  cursor: pointer;
-}
-
+.fl-stat-fluence a:hover,
 .fl-join:hover {
   text-decoration: underline;
 }
 
-.fl-join:disabled {
+.fl-stat-fluence > :last-child strong {
+  color: var(--foreground);
+}
+
+.fl-folded-rank {
+  margin-left: 6px;
   color: var(--muted-foreground);
+}
+
+/* Starts joining the ranking from the second line. */
+.fl-join {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fl-join:disabled {
   cursor: default;
   text-decoration: none;
 }
@@ -976,6 +960,10 @@
     display: grid;
     grid-template-columns: 3fr 2fr;
   }
+  .fl-stat-fluence {
+    justify-items: start;
+    text-align: left;
+  }
 }
 
 @container spend (max-width: 540px) {
@@ -1000,7 +988,7 @@
   .fl-stat-total {
     grid-column: 1 / -1;
   }
-  .fl-stat-saving {
+  .fl-stat-fluence {
     grid-column: 1 / -1;
     display: flex;
     gap: 10px;

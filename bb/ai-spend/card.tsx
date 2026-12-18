@@ -18,52 +18,26 @@ export function TokenBreakdown({ period }: { period: CardPeriod }) {
   );
 }
 
-/** A place and where it was: up is a smaller number, null is somebody new. */
-export interface CardPlace {
-  rank: number;
-  rank_7: number | null;
-  rank_30: number | null;
-  people: number;
-}
-
-export function RankMove({ now, then }: { now: number; then: number | null }) {
-  if (then === null) return <span className="fl-move">New</span>;
-  const change = then - now;
-  if (change === 0) return <span className="fl-move" aria-label="No change">–</span>;
-  return (
-    <span className="fl-move" data-up={change > 0} aria-label={`${change > 0 ? "Up" : "Down"} ${Math.abs(change)}`}>
-      <svg width="8" height="7" viewBox="0 0 8 7" fill="currentColor" aria-hidden="true"><path d={change > 0 ? "M4 0l4 7H0z" : "M4 7L0 0h8z"} /></svg>
-      {Math.abs(change)}
-    </span>
-  );
-}
-
-/** The member's place among the vibe coders. `link` wraps the second line in the surface's own link to their page. */
-export function RankStat({ place, link = (moves) => moves }: { place: CardPlace; link?: (moves: ReactNode) => ReactNode }) {
-  return (
-    <div className="fl-stat">
-      <span><strong>#{place.rank.toLocaleString("en-US")}</strong> of {place.people.toLocaleString("en-US")}</span>
-      {link(<span className="fl-moves"><span>7 d <RankMove now={place.rank} then={place.rank_7} /></span><span>30 d <RankMove now={place.rank} then={place.rank_30} /></span></span>)}
-    </div>
-  );
+/** What Fluence saves on these calls, or saved already; null when neither. */
+export function fluenceFigure(period: CardPeriod): { label: string; amount: string; saved: boolean } | null {
+  if (period.canSaveUsd > 0) return { label: "Can save", amount: period.canSaveLabel, saved: false };
+  return period.savedOnFluenceLabel ? { label: "Saved", amount: period.savedLabel, saved: true } : null;
 }
 
 export function SpendOverview({ period, rank, savingLink }: {
   period: CardPeriod;
-  /** The member's place in the ranking, between tokens and subscriptions. */
+  /** The place in the ranking: the second line of the Fluence figure. */
   rank?: ReactNode;
-  /** Wraps "via Fluence" in the surface's own link. */
-  savingLink: (label: string) => ReactNode;
+  /** Wraps the Fluence figure in the surface's own link. */
+  savingLink: (figure: ReactNode) => ReactNode;
 }) {
-  const showCanSave = period.canSaveUsd > 0;
-  const showQuietSaved = !showCanSave && Boolean(period.savedOnFluenceLabel);
+  const fluence = fluenceFigure(period);
   return (
     <div className="fl-overview">
       <div className="fl-stat fl-stat-total">
         <span><strong>{period.totalTokensLabel}</strong> tokens</span>
         <TokenBreakdown period={period} />
       </div>
-      {rank}
       {period.subscriptionRows ? (
         <div className="fl-stat">
           <span>
@@ -77,16 +51,15 @@ export function SpendOverview({ period, rank, savingLink }: {
         <span><strong>{period.apiSpendLabel}</strong> API spend</span>
         <LogoRow ids={period.apiIcons} />
       </div>
-      {showCanSave || showQuietSaved ? (
-        <div className="fl-stat fl-stat-saving" data-saved={showQuietSaved}>
-          <span>
-            <FluenceMark size={15} />
-            {showCanSave ? "Can save" : "Saved"}{" "}
-            <strong>{showCanSave ? period.canSaveLabel : period.savedLabel}</strong>
-          </span>
-          {showCanSave
-            ? savingLink(`via Fluence${period.canSavePctLabel ? ` (${period.canSavePctLabel})` : ""} ↗`)
-            : <span>on Fluence</span>}
+      {fluence || rank ? (
+        <div className="fl-stat fl-stat-fluence" data-saved={fluence?.saved}>
+          {savingLink(
+            <span className="fl-fluence">
+              <FluenceMark size={15} />
+              {fluence ? <>{fluence.label} <strong>{fluence.amount}</strong></> : "Fluence"}
+            </span>,
+          )}
+          {rank ?? <span>{fluence?.saved ? "on Fluence" : `via Fluence${period.canSavePctLabel ? ` (${period.canSavePctLabel})` : ""}`}</span>}
         </div>
       ) : null}
     </div>
