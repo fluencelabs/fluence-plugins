@@ -194,7 +194,7 @@ export default async function plugin(bb: BbPluginApi) {
     return promise;
   }
 
-  // The ranking of vibe coders. Nothing about this machine leaves it before its owner joins: until then the widget reads
+  // The ranking of AI builders. Nothing about this machine leaves it before its owner joins: until then the widget reads
   // public numbers only.
   let ranking: RankingDto = { state: "closed" };
   let joinTimer: ReturnType<typeof setTimeout> | null = null;
@@ -399,7 +399,7 @@ export default async function plugin(bb: BbPluginApi) {
           },
         }),
         ranking: cliCommand({
-          summary: "Show your place among the vibe coders, join, or take this machine out",
+          summary: "Show your place among the AI builders, join, or take this machine out",
           options: {
             join: { type: "boolean", description: "Join from this machine; prints the page to finish on" },
             leave: { type: "boolean", description: "Remove this machine and everything it sent" },
