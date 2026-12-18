@@ -14,7 +14,7 @@ The thread header shows a receipt when the client provides enough metered usage 
 
 Share opens X, Facebook or Threads with a link to a public card for the selected period, or copies the link. The card shows what the widget shows, in the colors of your BB theme: token totals, subscriptions with plan names, metered API costs and daily activity.
 
-## Top 100 vibe coders
+## Top 100 AI builders
 
 Under the Fluence figure the widget shows your place, or the place your tokens would take. Click it to join. Nothing is sent before you join. After that, this machine sends daily totals: tool, plan, model, API provider, tokens and API cost. It never sends prompts, code or file names. Leaving deletes everything it sent.
 

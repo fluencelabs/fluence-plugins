@@ -188,7 +188,7 @@ export const threadReceiptSchema = z.object({
   cachedLabel: z.string(),
 });
 
-/** The member's place among the vibe coders, the place they would take, or nothing while the ranking is closed. */
+/** The member's place among the AI builders, the place they would take, or nothing while the ranking is closed. */
 export const rankingSchema = z.discriminatedUnion("state", [
   z.object({
     state: z.literal("joined"),
