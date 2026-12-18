@@ -16,7 +16,7 @@ Share opens X, Facebook or Threads with a link to a public card for the selected
 
 ## Top 100 vibe coders
 
-Once the ranking is open, the widget shows the place your tokens would take and lets you join. Nothing is sent before you join. After that, this machine sends daily totals: tool, plan, model, API provider, tokens and API cost. It never sends prompts, code or file names. Leaving deletes everything it sent.
+Under the Fluence figure the widget shows your place, or the place your tokens would take. Click it to join. Nothing is sent before you join. After that, this machine sends daily totals: tool, plan, model, API provider, tokens and API cost. It never sends prompts, code or file names. Leaving deletes everything it sent.
 
 ## Data access
 

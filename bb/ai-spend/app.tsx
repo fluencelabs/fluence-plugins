@@ -20,7 +20,7 @@ import type {
   ThreadReceiptDto,
 } from "./contract.js";
 import { isCurrentCalendar } from "./calendar.js";
-import { DailyActivity, RankMove, RankStat, SpendOverview, SpendTables, TokenBreakdown } from "./card";
+import { DailyActivity, SpendOverview, SpendTables, TokenBreakdown } from "./card";
 import { FluenceMark } from "./logos";
 import { postHref } from "./post-links";
 import { DEFAULT_THEME, encodeShare, PERIOD_LABELS, SHARE_TARGETS, shareHref, type CardTheme, type ShareTarget } from "./share";
@@ -381,28 +381,21 @@ function useRanking(): RankingDto {
   return ranking;
 }
 
-/** The place beside the tokens, or the place they would take and the way to join. */
-function RankingStat({ ranking }: { ranking: RankingDto }) {
+/** The place, a link to the member's page; before joining, the place these tokens would take, which starts joining. */
+function RankLine({ ranking }: { ranking: Exclude<RankingDto, { state: "closed" }> }) {
   const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();
   const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
-  if (ranking.state === "closed") return null;
   if (ranking.state === "joined") {
-    if (ranking.review) return <div className="fl-stat"><span><strong>In review</strong></span><span className="fl-moves">Top 100</span></div>;
-    if (ranking.rank === null) return null;
-    return (
-      <RankStat place={{ ...ranking, rank: ranking.rank }} link={(moves) => ranking.url
-        ? <UrlLink href={ranking.url} target="_blank" rel="noopener noreferrer">{moves}</UrlLink> : moves} />
-    );
+    if (ranking.review || ranking.rank === null) return <span>Rank in review</span>;
+    const place = <>You’re <strong>#{ranking.rank.toLocaleString("en-US")}</strong></>;
+    return ranking.url ? <UrlLink href={ranking.url} target="_blank" rel="noopener noreferrer">{place}</UrlLink> : <span>{place}</span>;
   }
   return (
-    <div className="fl-stat">
-      <span>You’d be <strong>#{ranking.rank.toLocaleString("en-US")}</strong></span>
-      <button type="button" className="fl-join" disabled={state === "busy"} onClick={() => {
-        setState("busy");
-        rpc.call("joinRanking", null).then(({ url }) => { navigate.openUrl(url); setState("idle"); }, () => setState("failed"));
-      }}>{state === "failed" ? "Could not reach Fluence. Try again" : "Join the ranking ↗"}</button>
-    </div>
+    <button type="button" className="fl-join" title="Join the ranking" disabled={state === "busy"} onClick={() => {
+      setState("busy");
+      rpc.call("joinRanking", null).then(({ url }) => { navigate.openUrl(url); setState("idle"); }, () => setState("failed"));
+    }}>{state === "failed" ? "Try again" : <>You’d be <strong>#{ranking.rank.toLocaleString("en-US")}</strong></>}</button>
   );
 }
 
@@ -575,6 +568,7 @@ function AgentUsageSpendWidget({
     const summary = report?.periods[periodKey];
     const canSave = summary && summary.canSaveUsd > 0;
     const savings = canSave ? summary.canSaveLabel : summary?.savedUsd ? summary.savedLabel : null;
+    const place = ranking.state === "joined" && ranking.rank !== null && !ranking.review ? `You’re #${ranking.rank.toLocaleString("en-US")}` : null;
     return (
       <div className="fl-spend-root">
         <div className="fl-w-card is-folded">
@@ -589,9 +583,6 @@ function AgentUsageSpendWidget({
                 <span className="fl-folded-totals">
                   <span>
                     <strong>{summary.totalTokensLabel}</strong> tokens
-                    {ranking.state === "joined" && ranking.rank !== null && !ranking.review ? (
-                      <span className="fl-folded-rank"><strong>#{ranking.rank.toLocaleString("en-US")}</strong> <RankMove now={ranking.rank} then={ranking.rank_7} /></span>
-                    ) : null}
                   </span>
                   <span>
                     <strong>{summary.apiSpendLabel}</strong> API<span className="fl-spend-label"> spend</span>
@@ -599,10 +590,11 @@ function AgentUsageSpendWidget({
                 </span>
                 <span className="fl-folded-detail">
                   <TokenBreakdown period={summary} />
-                  {savings ? (
+                  {savings || place ? (
                     <span className="fl-folded-saving" data-saved={!canSave}>
                       <FluenceMark size={15} />
-                      <span>{canSave ? "Can save" : "Saved"} {savings}</span>
+                      {savings ? <span>{canSave ? "Can save" : "Saved"} {savings}</span> : null}
+                      {place ? <span className="fl-folded-rank">{place}</span> : null}
                     </span>
                   ) : null}
                 </span>
@@ -685,10 +677,10 @@ function AgentUsageSpendWidget({
 
         <SpendOverview
           period={period}
-          rank={<RankingStat ranking={ranking} />}
-          savingLink={(label) => (
+          rank={ranking.state === "closed" || (ranking.state === "joined" && ranking.rank === null && !ranking.review) ? undefined : <RankLine ranking={ranking} />}
+          savingLink={(figure) => (
             <UrlLink href={report.signupUrl} target="_blank" rel="noopener noreferrer">
-              {label}
+              {figure}
             </UrlLink>
           )}
         />
