@@ -727,8 +727,7 @@ function AgentUsageSpendWidget({
 
 /** Strictly thread-only 256px neutral receipt card (never shows global totals, plan, or balance). */
 function ThreadReceiptCard({ receipt }: { receipt: ThreadReceiptDto }) {
-  const showSaved = receipt.savedUsd > 0;
-  const showCanSave = !showSaved && receipt.canSaveUsd > 0;
+  const showCanSave = receipt.canSaveUsd > 0;
   return (
     <div className="fl-spend-root">
       <div className="fl-bb-pop">
@@ -761,18 +760,10 @@ function ThreadReceiptCard({ receipt }: { receipt: ThreadReceiptDto }) {
             <span className="fl-bb-k">Model</span>
             <span className="fl-bb-v fl-mono">{receipt.model}</span>
           </div>
-          {showSaved ? (
-            <div className="fl-bb-kv">
-              <span className="fl-bb-k">Saved</span>
-              <span className="fl-bb-v fl-bb-v-save fl-mono">
-                <FluenceMark size={15} />
-                <span>
-                  {receipt.savedDeltaLabel}
-                  {receipt.discountPct > 0 ? ` (${receipt.pctLabel})` : ""}
-                </span>
-              </span>
-            </div>
-          ) : null}
+          <div className="fl-bb-kv">
+            <span className="fl-bb-k">Cost</span>
+            <span className="fl-bb-v fl-mono">{receipt.retailLabel}</span>
+          </div>
           {showCanSave ? (
             <div className="fl-bb-kv">
               <span className="fl-bb-k">Can save</span>
