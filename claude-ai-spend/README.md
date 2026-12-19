@@ -33,7 +33,7 @@ The Fluence API key is optional. It is looked up in this order: `FLUENCE_API_KEY
 
 Plan names come from the sign-in files of Claude Code (`~/.claude/.credentials.json`, the Keychain entry `Claude Code-credentials` or `~/.claude.json`), Codex (`~/.codex/auth.json`) and Antigravity (`~/.gemini/antigravity-cli`). Only the plan's name is used; nothing else in them is kept or sent.
 
-On your computer the plugin writes an index of log files to `~/.cache/ai-spend` and, when you join, the machine ID to `~/.fluence/usage-source.json`.
+On your computer the plugin writes an index of log files to `~/.cache/ai-spend` and, when you join, the machine ID to `~/.fluence/usage-source.json`; until you confirm in the browser, the join waits in `~/.fluence/usage-join.json`.
 
 ## Remove
 

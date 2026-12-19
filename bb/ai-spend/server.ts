@@ -15,7 +15,7 @@ import {
   type SpendReportDto,
   type ThreadReceiptDto,
 } from "./contract.js";
-import { claimJoin, leaveRanking, rankingState, RANKING_URL, readSource, startJoin } from "./core/ranking.mjs";
+import { claimJoin, leaveRanking, pendingJoin, rankingState, RANKING_URL, readSource, startJoin } from "./core/ranking.mjs";
 import {
   buildThreadReceipt,
   clearCatalogCache,
@@ -240,6 +240,10 @@ export default async function plugin(bb: BbPluginApi) {
     awaitJoin({ code, secret }, Date.now() + JOIN_EXPIRES_MS);
     return { url };
   }
+
+  // BB may have been closed while the person was in the browser.
+  const pending = pendingJoin();
+  if (pending) awaitJoin(pending, pending.until);
 
   const rankingTimer = setInterval(() => {
     void refreshSpendReportInBackground("hourly").catch(() => {

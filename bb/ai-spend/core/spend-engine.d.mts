@@ -167,6 +167,8 @@ export interface SpendReport {
   balanceLabel: string | null;
   /** The figures lack the Fluence account: a host may renew them with others that lack it too. */
   accountUnavailable?: boolean;
+  /** Fluence does not accept the key: mistyped, deleted or expired. Fluence's row says so. */
+  keyRefused?: boolean;
   /** Compressed Codex logs this Node cannot read; absent when there are none. */
   unreadLogs?: number;
 }
@@ -330,6 +332,7 @@ export interface Usage {
   catalog: Array<Record<string, unknown>>;
   fluenceData: {
     summaries: Record<PeriodKey, Record<string, unknown> | null>;
+    keyRefused: boolean;
     keyReport: Record<string, unknown> | null;
     balanceUsd: number | null;
   } | null;
@@ -341,6 +344,8 @@ export interface Usage {
   fluenceActivity: Array<Record<string, unknown>>;
   /** A key is set and the account could not be read: the report says so in Fluence's row. */
   accountUnavailable?: boolean;
+  /** Fluence does not accept the key. */
+  keyRefused?: boolean;
   /** Compressed Codex logs this Node cannot read; absent when there are none. */
   unreadLogs?: number;
 }

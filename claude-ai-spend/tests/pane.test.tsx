@@ -52,7 +52,7 @@ function world(on: On, { answer = snapshot(NOW), node = true, statusLine, theme 
     seen.inputs.push(JSON.parse(e.input!))
     if (seen.fails) return { value: { code: seen.fails, signal: null } }
     const lines: object[] = command === 'report' ? [answer]
-      : command === 'join' ? [{ url: 'https://inference.fluence.cloud/top/link/abc', opened: true }, { linked: true }]
+      : command === 'join' || command === 'resume' ? [{ url: 'https://inference.fluence.cloud/top/link/abc', opened: true }, { linked: true }]
       : command === 'leave' ? [{ left: true }]
       : [{ url: 'https://inference.fluence.cloud/s/abc', opened: true }]
     const text = lines.map(line => `${JSON.stringify(line)}\n`).join('')
@@ -340,4 +340,26 @@ test('the place is gone as soon as the person left', async ($, on) => {
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: /You’re #7/ })).toBeUndefined()
   await ui.unmount()
+})
+
+test('a join goes on in the next session', async ($, on) => {
+  const { seen, clock } = world(on, { stored: { joining: { until: NOW + 60_000 }, 'snapshot-1': snapshot(NOW - 60_000) } })
+  await $.session.start(start)
+  await clock.settle()
+  expect(seen.commands).toEqual(['resume', 'report'])
+  expect(seen.inputs[1]!.force).toBe(true)
+})
+
+test('a join that ended, or is over, is left alone', async ($, on) => {
+  const { seen, clock } = world(on, { stored: { joining: { until: NOW - 1 } } })
+  await $.session.start(start)
+  await clock.settle()
+  expect(seen.commands).toEqual(['report'])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'join' })
+  await clock.settle()
+  await ui.unmount()
+  await $.session.start(start)
+  await clock.settle()
+  expect(seen.commands).toEqual(['report', 'join', 'report'])
 })

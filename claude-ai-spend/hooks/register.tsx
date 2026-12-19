@@ -14,6 +14,9 @@ const ui = atom({ plugin: 'ai-spend', key: 'ui' } as const, UI, { shape: 'ui-1' 
 /** The last figures, shared by every session and kept for the next one. */
 const SNAPSHOT = 'snapshot-1'
 const LEASE = 'reading'
+/** A join the person has yet to finish in the browser; its link lives this long. */
+const JOINING = 'joining'
+const JOIN_MS = 15 * 60_000
 const LEASE_MS = 60_000
 /** How old figures may be when the pane opens, and when a turn ends. */
 const OPEN_MS = 45_000
@@ -99,14 +102,32 @@ async function join($: EngineInterface, isLocal: boolean): Promise<string | null
     return null
   }
   const { url } = started.value as { url: string }
+  await $.store.set(JOINING, { until: (await $.clock.now()) + JOIN_MS })
   await update($, ui, held => ({ ...held, join: 'idle' as const, link: { label: 'Finish joining', url } }))
-  void (async () => {
-    const { value } = await answers.next()
-    const { linked } = (value ?? {}) as { linked?: boolean }
-    await update($, ui, held => (held.link?.url === url ? { ...held, link: null } : held))
-    if (linked) await refresh($, 0, true)
-  })().catch(() => {})
+  void follow($, answers, url).catch(() => {})
   return url
+}
+
+/** Waits for the person to finish in the browser, then brings the place. */
+async function follow($: EngineInterface, answers: AsyncIterable<unknown>, opened?: string): Promise<void> {
+  let link = opened
+  for await (const answer of answers) {
+    const { url, linked } = answer as { url?: string; linked?: boolean }
+    if (url) {
+      link = url
+      await update($, ui, held => ({ ...held, link: { label: 'Finish joining', url } }))
+    }
+    if (linked === undefined) continue
+    await $.store.delete(JOINING)
+    await update($, ui, held => (link && held.link?.url === link ? { ...held, link: null } : held))
+    if (linked) await refresh($, 0, true)
+  }
+}
+
+/** Goes on with a join that Claude Code was closed on. */
+async function resume($: EngineInterface): Promise<void> {
+  const joining = (await $.store.get(JOINING)) as Lease | undefined
+  if (joining && joining.until > (await $.clock.now())) await follow($, engine($, 'resume'))
 }
 
 async function leave($: EngineInterface): Promise<string> {
@@ -165,6 +186,7 @@ export const register: Register = on => {
     const started = await next(e)
     if (e.isInteractive) {
       void refresh($, TURN_MS)
+      void resume($).catch(() => {})
       let day = today(await $.clock.now())
       // At midnight the figures become yesterday's: drop them from the status line and read again.
       $.clock.every(60_000, async () => {
