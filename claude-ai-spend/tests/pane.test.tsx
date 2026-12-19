@@ -15,7 +15,7 @@ const PANE = {
 } as const
 const SURFACES = ['terminal', 'desktop', 'vscode', 'mobile'] as const
 
-type World = { commands: string[]; inputs: Record<string, unknown>[]; copied: string[]; models: number; fails: boolean }
+type World = { commands: string[]; inputs: Record<string, unknown>[]; copied: string[]; models: number; fails: number }
 
 /** Stands for Claude Code and for the engine's process beneath the plugin. */
 function world(on: On, { answer = snapshot(NOW), node = true, statusLine, theme = 'dark', stored }: {
@@ -25,7 +25,7 @@ function world(on: On, { answer = snapshot(NOW), node = true, statusLine, theme 
   theme?: string
   stored?: Record<string, object>
 } = {}) {
-  const seen: World = { commands: [], inputs: [], copied: [], models: 0, fails: false }
+  const seen: World = { commands: [], inputs: [], copied: [], models: 0, fails: 0 }
   const clock = mock.clock(on, { now: NOW })
   mock.store(on, stored as never)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -50,7 +50,7 @@ function world(on: On, { answer = snapshot(NOW), node = true, statusLine, theme 
     const command = e.argv[2]!
     seen.commands.push(command)
     seen.inputs.push(JSON.parse(e.input!))
-    if (seen.fails) return { value: { code: 1, signal: null } }
+    if (seen.fails) return { value: { code: seen.fails, signal: null } }
     const lines: object[] = command === 'report' ? [answer]
       : command === 'join' ? [{ url: 'https://inference.fluence.cloud/top/link/abc', opened: true }, { linked: true }]
       : command === 'leave' ? [{ left: true }]
@@ -225,7 +225,7 @@ test('a failed refresh stands above the figures it left', async ($, on) => {
   await $.session.start(start)
   await clock.settle()
   await clock.advance(60_000)
-  seen.fails = true
+  seen.fails = 1
   await $.command.run(run)
   await clock.settle()
   for (const surface of SURFACES) {
@@ -234,7 +234,7 @@ test('a failed refresh stands above the figures it left', async ($, on) => {
     expect(await ui.find({ type: 'Text', text: /^4\.12B tokens$/ })).toBeDefined()
     await ui.unmount()
   }
-  seen.fails = false
+  seen.fails = 0
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: 'retry' })
   expect(await ui.find({ key: 'retry' })).toBeUndefined()
@@ -246,7 +246,7 @@ test('yesterday’s figures are not today’s', async ($, on) => {
   await $.session.start(start)
   await clock.settle()
   expect(await statusLine($)).toBe(FIGURE)
-  seen.fails = true
+  seen.fails = 1
   await clock.set(new Date(2026, 11, 20, 0, 2).getTime())
   expect(await statusLine($)).toBeUndefined()
   expect(seen.commands).toEqual(['report', 'report'])
@@ -273,4 +273,71 @@ test('figures without the account may be renewed by others without it', async ($
   await $.command.run(run)
   await clock.settle()
   expect(seen.inputs.map(input => input.acceptMissingAccount)).toEqual([true, true])
+})
+
+test('without a connection every place says so', async ($, on) => {
+  const { seen, clock } = world(on)
+  await $.session.start(start)
+  await clock.settle()
+  await clock.advance(60_000)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  seen.fails = 2
+  await ui.press({ key: 'share-copy' })
+  expect(await ui.find({ type: 'Text', text: /^No connection$/ })).toBeDefined()
+  await clock.advance(4_000)
+  expect(await ui.find({ type: 'Text', text: /^No connection$/ })).toBeUndefined()
+  await ui.press({ key: 'join' })
+  expect((await ui.find({ key: 'join' }))?.text).toBe('Try again')
+  expect(await ui.find({ type: 'Text', text: /^No connection$/ })).toBeDefined()
+  await ui.unmount()
+  expect((await $.command.run({ ...run, args: 'leave' })).text).toBe('No connection. Try again')
+  expect((await $.command.run({ ...run, args: 'join' })).text).toBe('No connection. Try again')
+  await $.command.run(run)
+  await clock.settle()
+  const after = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  // Said once, above the figures.
+  expect((await after.findAll({ type: 'Text', text: /^No connection$/ })).length).toBe(1)
+  expect((await after.find({ key: 'join' }))?.text).toBe('Join')
+  await after.unmount()
+  await clock.advance(60_000)
+  seen.fails = 0
+  const later = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await later.press({ key: 'retry' })
+  expect(await later.find({ type: 'Text', text: /^No connection$/ })).toBeUndefined()
+  expect((await later.find({ key: 'join' }))?.text).toBe('Join')
+  await later.unmount()
+})
+
+test('first figures without prices say why', async ($, on) => {
+  const { clock } = world(on, { answer: snapshot(NOW, { isLocalOnly: true, isOffline: true, ranking: { state: 'unavailable' } }) })
+  await $.session.start(start)
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text' }))?.text).toBe('No connection')
+  expect((await ui.findAll({ type: 'Button', text: /Try again/ })).length).toBe(1)
+  await ui.unmount()
+})
+
+test('a joined person whose place cannot be read is told', async ($, on) => {
+  const { seen, clock } = world(on, { answer: snapshot(NOW, { ranking: { state: 'unavailable' } }) })
+  await $.session.start(start)
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^Top 100 unavailable$/ })).toBeDefined()
+  expect(await ui.find({ key: 'join' })).toBeUndefined()
+  await ui.press({ key: 'retry' })
+  expect(seen.inputs.at(-1)!.force).toBe(true)
+  await ui.unmount()
+})
+
+test('the place is gone as soon as the person left', async ($, on) => {
+  const { seen, clock } = world(on, { answer: snapshot(NOW, { ranking: { state: 'joined', review: false, rank: 7, url: null } }) })
+  await $.session.start(start)
+  await clock.settle()
+  await $.command.run({ ...run, args: 'leave' })
+  seen.fails = 2
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /You’re #7/ })).toBeUndefined()
+  await ui.unmount()
 })

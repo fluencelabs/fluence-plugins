@@ -35,6 +35,8 @@ export type AiSpendRanking =
   | { state: 'joined'; review: boolean; rank: number | null; url: string | null }
   | { state: 'offer'; rank: number; people: number }
   | { state: 'closed' }
+  /** This machine joined, and its place cannot be read now. */
+  | { state: 'unavailable' }
 
 /** What the engine's process answers, and what one session leaves for the next. */
 export type AiSpendSnapshot = {
@@ -47,19 +49,21 @@ export type AiSpendSnapshot = {
   tokens30d: number
   /** The figures lack the Fluence account, so others that lack it may replace them. */
   isLocalOnly: boolean
+  /** Read without a connection, so without prices. */
+  isOffline?: boolean
   ranking: AiSpendRanking
   cards: { light: Record<AiSpendPeriodKey, string>; dark: Record<AiSpendPeriodKey, string> }
 }
 
 export type AiSpendData = {
   snapshot: AiSpendSnapshot | null
-  problem: 'node' | 'failed' | null
+  problem: 'node' | 'offline' | 'failed' | null
 }
 
 export type AiSpendUi = {
   period: AiSpendPeriodKey
-  share: 'idle' | 'busy' | 'copied' | 'failed'
-  join: 'idle' | 'busy' | 'failed'
+  share: 'idle' | 'busy' | 'copied' | 'offline' | 'failed'
+  join: 'idle' | 'busy' | 'offline' | 'failed'
   /** An address the browser did not open by itself. */
   link: { label: string; url: string } | null
 }

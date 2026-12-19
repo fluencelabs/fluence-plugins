@@ -16,6 +16,10 @@ done
 exit 1`
 
 export class NoNode extends Error {}
+/** Fluence could not be reached. */
+export class NoConnection extends Error {}
+
+export const isOffline = (error: unknown) => error instanceof NoConnection
 
 let found: string | undefined
 
@@ -42,6 +46,7 @@ export async function* engine($: EngineInterface, command: string, input: object
     for (const line of lines) yield JSON.parse(line)
   }
   const { code } = await child.result
+  if (code === 2) throw new NoConnection(`ai-spend ${command}: no connection`)
   if (code !== 0) throw new Error(`ai-spend ${command} ended with ${code}`)
 }
 

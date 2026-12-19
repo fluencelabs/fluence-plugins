@@ -17,6 +17,7 @@ export type ShareTarget = (typeof TARGETS)[number][0]
 
 export const PROBLEMS = {
   node: `AI Spend needs ${NODE_NEEDED}`,
+  offline: 'No connection',
   failed: 'Could not read usage',
 } as const
 
@@ -37,6 +38,8 @@ type Site = {
   isToday: boolean
 }
 
+type Drawn = Site & { hasNotice: boolean }
+
 const count = (value: number) => value.toLocaleString('en-US')
 
 function fluenceFigure(period: AiSpendPeriod): { label: string; amount: string; under: string; isSaved: boolean } | null {
@@ -55,7 +58,8 @@ function visit({ surface, table }: Site, label: string, url: string, acts: Acts)
 }
 
 /** The place, linked to the person's page; before joining, the place these tokens would take and the way to it. */
-function rankLine(site: Site, { ranking }: AiSpendSnapshot, ui: AiSpendUi, acts: Acts): RenderElement | null {
+function rankLine(site: Drawn, { ranking }: AiSpendSnapshot, ui: AiSpendUi, acts: Acts): RenderElement | null {
+  const isOffline = ui.join === 'offline' && !site.hasNotice
   const { Box, Button, Text } = site.table
   if (ranking.state === 'joined') {
     if (ranking.review) return <Text dimColor>Rank in review</Text>
@@ -64,17 +68,25 @@ function rankLine(site: Site, { ranking }: AiSpendSnapshot, ui: AiSpendUi, acts:
     return ranking.url ? visit(site, place, ranking.url, acts) : <Text>{place}</Text>
   }
   if (ranking.state === 'closed') return null
+  if (ranking.state === 'unavailable') {
+    return (
+      <Box columnGap={1}>
+        <Text>Top 100 unavailable</Text>
+        {site.hasNotice ? null : <Button key="retry" label="Try again" onPress={acts.retry} />}
+      </Box>
+    )
+  }
   return (
     <Box columnGap={1}>
-      <Text>You’d be <Text weight="bold">#{count(ranking.rank)}</Text></Text>
+      {isOffline ? <Text>{PROBLEMS.offline}</Text> : <Text>You’d be <Text weight="bold">#{count(ranking.rank)}</Text></Text>}
       {ui.join === 'busy' ? <Text dimColor>Joining…</Text> : (
-        <Button key="join" label={ui.join === 'failed' ? 'Try again' : 'Join'} onPress={acts.join} />
+        <Button key="join" label={isOffline || ui.join === 'failed' ? 'Try again' : 'Join'} onPress={acts.join} />
       )}
     </Box>
   )
 }
 
-function overview(site: Site, snapshot: AiSpendSnapshot, period: AiSpendPeriod, ui: AiSpendUi, acts: Acts): RenderElement {
+function overview(site: Drawn, snapshot: AiSpendSnapshot, period: AiSpendPeriod, ui: AiSpendUi, acts: Acts): RenderElement {
   const { Box, Text } = site.table
   const fluence = fluenceFigure(period)
   const rank = rankLine(site, snapshot, ui, acts)
@@ -207,8 +219,9 @@ function head(site: Site, ui: AiSpendUi, acts: Acts): RenderElement {
 }
 
 /** What stands above figures that could not be refreshed, or that are not from today. */
-function notice({ table, isToday }: Site, { snapshot, problem }: AiSpendData, acts: Acts): RenderElement | null {
+function notice({ table, isToday }: Site, { snapshot, problem: failure }: AiSpendData, acts: Acts): RenderElement | null {
   const { Box, Button, Text } = table
+  const problem = failure ?? (snapshot?.isOffline ? 'offline' : null)
   if (problem) {
     return (
       <Box columnGap={2}>
@@ -241,7 +254,8 @@ export function card(site: Site, data: AiSpendData, ui: AiSpendUi, acts: Acts): 
       {head(site, ui, acts)}
       {ui.link ? <Link href={ui.link.url} label={ui.link.label} /> : null}
       {ui.share === 'failed' ? <Text color="error">Could not create the link</Text> : null}
-      {overview(site, snapshot, period, ui, acts)}
+      {ui.share === 'offline' ? <Text color="error">{PROBLEMS.offline}</Text> : null}
+      {overview({ ...site, hasNotice: state !== null }, snapshot, period, ui, acts)}
       {activity(site, snapshot.days, period.defaultDayIdx)}
       <Box flexWrap="wrap" justifyContent="space-between" rowGap={1}>
         {table(site, 'Subscriptions', period.subscriptionTokensLabel, 'Plan', period.subscriptions, 'No subscription usage')}
@@ -252,7 +266,8 @@ export function card(site: Site, data: AiSpendData, ui: AiSpendUi, acts: Acts): 
 }
 
 /** The same figures as plain lines, where no pane can be drawn. */
-export function plainText({ snapshot, problem }: AiSpendData, key: AiSpendPeriodKey): string {
+export function plainText({ snapshot, problem: failure }: AiSpendData, key: AiSpendPeriodKey): string {
+  const problem = failure ?? (snapshot?.isOffline ? 'offline' : null)
   if (!snapshot) return problem ? PROBLEMS[problem] : 'Syncing usage…'
   const period = snapshot.periods[key]
   const fluence = fluenceFigure(period)
@@ -264,6 +279,7 @@ export function plainText({ snapshot, problem }: AiSpendData, key: AiSpendPeriod
     `${period.totalTokensLabel} tokens (${period.inputTokensLabel} in, ${period.outputTokensLabel} out, ${period.cachePctLabel})`,
     `${period.apiSpendLabel} API spend`,
     ...(fluence ? [`${fluence.label} ${fluence.amount} ${fluence.under}: ${snapshot.signupUrl}`] : []),
+    ...(ranking.state === 'unavailable' ? ['Top 100 unavailable'] : []),
     ...(ranking.state === 'offer' ? [`You’d be #${count(ranking.rank)}`] : []),
     ...(ranking.state === 'joined' && ranking.review ? ['Rank in review'] : []),
     ...(ranking.state === 'joined' && !ranking.review && ranking.rank !== null ? [`You’re #${count(ranking.rank)}${ranking.url ? `: ${ranking.url}` : ''}`] : []),

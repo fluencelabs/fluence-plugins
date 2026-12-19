@@ -409,6 +409,12 @@ export default async function plugin(bb: BbPluginApi) {
           async run(input) {
             if (input.options.leave) {
               const left = await leaveRanking();
+              // Gone at once, whether or not the next answer about the ranking arrives.
+              if (left) {
+                ranking = { state: "closed" };
+                bb.rpc.experimental_invalidate(["ranking"]);
+                bb.realtime.publish(RANKING_UPDATED_CHANNEL, {});
+              }
               await loadSpendReport(true);
               return { exitCode: 0, stdout: left ? "This machine left the ranking and its totals are deleted." : "This machine is not in the ranking." };
             }
