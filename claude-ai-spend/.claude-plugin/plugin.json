@@ -1,6 +1,6 @@
 {
   "name": "ai-spend",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Tokens and dollars your coding agents used, in a pane beside the chat.",
   "author": {
     "name": "Fluence",

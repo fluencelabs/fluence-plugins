@@ -974,6 +974,8 @@ async function fetchFluenceData(options) {
   }
   return {
     summaries,
+    // 403 is a working key that may not read usage.
+    keyRefused: unavailable && allRes.status === 401,
     keyReport: keyRes.ok ? keyRes.data : null,
     plan: formatPlanSummary(rawPlan),
     balanceUsd,
@@ -2212,6 +2214,7 @@ async function collectUsage(options = {}) {
     gatewayEntries,
     fluenceActivity,
     accountUnavailable,
+    keyRefused: fluenceData?.keyRefused === true,
     ...codexScan.unreadLogs > 0 ? { unreadLogs: codexScan.unreadLogs } : {}
   };
 }
@@ -2313,7 +2316,7 @@ function spendReport(usage) {
         deltaLabel: savedUsd > 0 ? `-${formatUsd(savedUsd)}` : "",
         isSaved: true
       });
-    } else if (usage.accountUnavailable) {
+    } else if (usage.accountUnavailable || usage.keyRefused) {
       meteredApiRows.push({
         id: "fluence",
         name: "Fluence",
@@ -2324,7 +2327,7 @@ function spendReport(usage) {
         cachedTokens: 0,
         inOutLabel: "",
         paidUsd: 0,
-        paidLabel: "Unavailable",
+        paidLabel: usage.keyRefused ? "Key refused" : "Unavailable",
         deltaUsd: 0,
         deltaLabel: "",
         isSaved: true
@@ -2462,6 +2465,7 @@ function spendReport(usage) {
     balanceUsd: fluenceData?.balanceUsd ?? null,
     balanceLabel: fluenceData?.balanceLabel ?? null,
     ...usage.accountUnavailable ? { accountUnavailable: true } : {},
+    ...usage.keyRefused ? { keyRefused: true } : {},
     ...usage.unreadLogs ? { unreadLogs: usage.unreadLogs } : {}
   };
 }
@@ -2573,12 +2577,25 @@ function readSource(homeDir = os2.homedir()) {
   return { machine: randomBytes(24).toString("base64url"), ...UNLINKED };
 }
 function writeSource(source, homeDir = os2.homedir()) {
-  const file = sourceFile(homeDir);
+  writePrivate(sourceFile(homeDir), source);
+}
+var JOIN_EXPIRES_MS = 15 * 6e4;
+var joinFile = (homeDir) => path2.join(homeDir, ".fluence", "usage-join.json");
+function writePrivate(file, value) {
   mkdirSync2(path2.dirname(file), { recursive: true, mode: 448 });
   const draft = `${file}.${process.pid}.tmp`;
-  writeFileSync2(draft, JSON.stringify(source), { mode: 384 });
+  writeFileSync2(draft, JSON.stringify(value), { mode: 384 });
   chmodSync(draft, 384);
   renameSync2(draft, file);
+}
+function pendingJoin(homeDir = os2.homedir()) {
+  try {
+    const { url, code, secret, until } = JSON.parse(readFileSync2(joinFile(homeDir), "utf8"));
+    const isOpen = [url, code, secret].every((part) => typeof part === "string" && part) && until > Date.now();
+    return isOpen && !readSource(homeDir).token ? { url, code, secret, until } : null;
+  } catch {
+    return null;
+  }
 }
 var HOSTS = { bb: "BB", cli: "Terminal", vscode: "VS Code", orca: "Orca", claude: "Claude Code", pi: "Pi", cmux: "cmux", opencode: "OpenCode" };
 var machineLabel = (client, platform = process.platform) => `${platform === "darwin" ? "Mac" : platform === "win32" ? "Windows" : "Linux"} · ${/** @type {Record<string, string>} */
@@ -2614,15 +2631,22 @@ async function startJoin({ client, report, homeDir = os2.homedir(), origin, fetc
       ...preview(report)
     })
   });
-  return (
+  const { url, code, secret } = (
     /** @type {{ url: string, code: string, secret: string }} */
     body
   );
+  writePrivate(joinFile(homeDir), { url, code, secret, until: Date.now() + JOIN_EXPIRES_MS });
+  return { url, code, secret };
 }
 async function claimJoin({ code, secret, homeDir = os2.homedir(), origin, fetchImpl }) {
-  const { status, body } = await call("/api/top/link/claim", { method: "POST", origin, fetchImpl, body: JSON.stringify({ code, secret }) });
+  const { status, body } = await call("/api/top/link/claim", { method: "POST", origin, fetchImpl, body: JSON.stringify({ code, secret }) }).catch((error) => {
+    if (error.status === 410 && pendingJoin(homeDir)?.code === code) rmSync(joinFile(homeDir), { force: true });
+    throw error;
+  });
   if (status === 202) return false;
-  writeSource({ ...readSource(homeDir), ...UNLINKED, token: body.token }, homeDir);
+  const source = readSource(homeDir);
+  if (source.token !== body.token) writeSource({ ...source, ...UNLINKED, token: body.token }, homeDir);
+  rmSync(joinFile(homeDir), { force: true });
   return true;
 }
 async function syncRanking({ usage, homeDir = os2.homedir(), origin, fetchImpl }) {
@@ -2654,6 +2678,7 @@ async function syncRanking({ usage, homeDir = os2.homedir(), origin, fetchImpl }
   }
 }
 async function leaveRanking({ homeDir = os2.homedir(), origin, fetchImpl } = {}) {
+  rmSync(joinFile(homeDir), { force: true });
   const source = readSource(homeDir);
   if (!source.token) return false;
   try {
@@ -2677,6 +2702,9 @@ async function wouldBe(tokens, { origin, fetchImpl } = {}) {
 }
 var SYNC_EVERY = 5 * 6e4;
 async function rankingState({ usage, report, force = false, homeDir = os2.homedir(), origin, fetchImpl }) {
+  const pending = pendingJoin(homeDir);
+  if (pending) await claimJoin({ ...pending, homeDir, origin, fetchImpl }).catch(() => {
+  });
   const { token, at, place: last } = readSource(homeDir);
   if (token) {
     const fresh = !force && last && usage.now.getTime() - at < SYNC_EVERY;
@@ -2740,7 +2768,7 @@ function encodeGrid(grid) {
 function encodeTheme(theme) {
   return `${theme.dark ? "d" : "l"}${THEME_COLORS.map((name) => theme[name].slice(1).toLowerCase()).join("")}`;
 }
-function encodeShare(report, key, theme = DEFAULT_THEME) {
+function encodeShare(report, key, theme = DEFAULT_THEME, dayIdx = report.periods[key].defaultDayIdx) {
   const period2 = report.periods[key];
   const subscriptions = mergeRows(period2.subscriptionRows, toolCode, (a, b) => ({ ...a, tokens: a.tokens + b.tokens })).map(([code, row]) => `${code}-${b36(row.tokens)}-${Math.max(0, PLANS.indexOf(row.planLabel))}`);
   const apis = mergeRows(period2.meteredApiRows.filter((row) => row.tokens > 0 || row.paidUsd > 0), apiCode, (a, b) => ({
@@ -2750,14 +2778,14 @@ function encodeShare(report, key, theme = DEFAULT_THEME) {
     deltaUsd: a.deltaUsd + b.deltaUsd
   })).map(([code, row]) => `${code}-${b36(row.tokens)}-${cents(row.paidUsd)}-${cents(row.deltaUsd)}`);
   const grid = encodeGrid(report.activityGrid);
-  const day = report.activityGrid[period2.defaultDayIdx];
+  const day = report.activityGrid[dayIdx];
   return [
     `v2_${key}`,
     [b36(period2.totalTokens), b36(period2.inputTokens), b36(period2.outputTokens), b36(period2.cachePct, 100)].join("-"),
     subscriptions.join("_") || "0",
     apis.join("_") || "0",
     `${codes(period2.subscriptionIcons)}-${codes(period2.apiIcons)}`,
-    grid === "0" || !day ? "0" : [b36(period2.defaultDayIdx), b36(day.totalTokens), b36(day.inputTokens), b36(day.outputTokens), cents(day.totalUsd), codes(day.activeTools)].join("-"),
+    grid === "0" || !day ? "0" : [b36(dayIdx), b36(day.totalTokens), b36(day.inputTokens), b36(day.outputTokens), cents(day.totalUsd), codes(day.activeTools)].join("-"),
     grid,
     encodeTheme(theme)
   ].join(".");
@@ -2795,7 +2823,6 @@ var steadyFetch = async (url, init) => {
   }
 };
 var JOIN_POLL_MS = 3e3;
-var JOIN_EXPIRES_MS = 15 * 6e4;
 var DARK_THEME = {
   dark: true,
   surface: "#1f1e1d",
@@ -2875,6 +2902,14 @@ function held(ranking) {
   if (readSource().token !== null) return ranking?.state === "joined" ? ranking : { state: "unavailable" };
   return ranking?.state === "offer" ? ranking : { state: "closed" };
 }
+async function awaitJoin(pending, line) {
+  while (pending && Date.now() < pending.until) {
+    const answer = await claimJoin(pending).catch((error) => error.status === 410 ? null : false);
+    if (answer !== false) break;
+    await new Promise((resolve) => setTimeout(resolve, JOIN_POLL_MS));
+  }
+  line({ linked: readSource().token !== null });
+}
 var COMMANDS = {
   async report({ force, acceptMissingAccount, ranking }, line) {
     const now = /* @__PURE__ */ new Date();
@@ -2890,16 +2925,16 @@ var COMMANDS = {
       periods: { "30d": { totalTokens: tokens30d } },
       activityGrid: days.map(({ family, level }) => ({ dominantFamily: family, level }))
     };
-    const { url, code, secret } = await startJoin({ client: "claude", report, fetchImpl: steadyFetch });
+    const { url } = await startJoin({ client: "claude", report, fetchImpl: steadyFetch });
+    const pending = pendingJoin();
     line({ url, opened: open ? await openBrowser(url) : false });
-    const until = Date.now() + JOIN_EXPIRES_MS;
-    while (Date.now() < until) {
-      await new Promise((resolve) => setTimeout(resolve, JOIN_POLL_MS));
-      const linked = await claimJoin({ code, secret }).catch((error) => error.status === 410 ? null : false);
-      if (linked === null) break;
-      if (linked) return line({ linked: true });
-    }
-    line({ linked: false });
+    await awaitJoin(pending, line);
+  },
+  /** Goes on with a join that Claude Code was closed on. */
+  async resume(_input, line) {
+    const pending = pendingJoin();
+    if (pending) line({ url: pending.url });
+    await awaitJoin(pending, line);
   },
   async open({ url = "" }, line) {
     line({ url, opened: await openBrowser(url) });

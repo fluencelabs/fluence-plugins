@@ -34,6 +34,14 @@ export interface Source {
   at: number;
   place: Place | null;
 }
+/** A join to finish in the browser. */
+export interface PendingJoin {
+  url: string;
+  code: string;
+  secret: string;
+  /** When its link is over, in milliseconds. */
+  until: number;
+}
 export type RankingState =
   | ({ state: "joined" } & Place)
   | { state: "offer"; rank: number; people: number }
@@ -47,6 +55,7 @@ interface Transport {
 export function rankingRows(usage: Usage, since?: string): { from: string; to: string; rows: RankingRow[]; plans: Record<string, string> };
 export function readSource(homeDir?: string): Source;
 export function writeSource(source: Source, homeDir?: string): void;
+export function pendingJoin(homeDir?: string): PendingJoin | null;
 export function machineLabel(client: string, platform?: string): string;
 export type Host = "bb" | "cli" | "vscode" | "orca" | "claude" | "pi" | "cmux" | "opencode";
 export function startJoin(options: Transport & { client: Host; report: SpendReport }): Promise<{ url: string; code: string; secret: string }>;
