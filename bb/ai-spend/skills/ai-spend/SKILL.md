@@ -5,7 +5,7 @@ description: "Check overall coding-agent token usage, active subscriptions, mete
 
 # AI Spend (`bb ai-spend`)
 
-CLI for overall coding-agent token usage (input, output, cache hit rate) across local subscriptions (Claude Code, Codex, Antigravity, Gemini CLI, Grok, OpenCode) and metered APIs (Fluence, OpenRouter, external providers), plus single-thread cost receipts.
+CLI for overall coding-agent token usage (input, output, cache hit rate) across local subscriptions (Claude Code, Codex, Antigravity, Gemini CLI, Grok, OpenCode, Pi) and metered APIs (Fluence, OpenRouter, external providers), plus single-thread cost receipts.
 
 ## Commands
 
@@ -19,7 +19,7 @@ CLI for overall coding-agent token usage (input, output, cache hit rate) across 
 
 ## Configuration
 
-- Optional secret setting `apiKey`: `bb plugin config ai-spend set apiKey <key>` (read-only fallback order: plugin setting → `FLUENCE_API_KEY` → macOS Keychain `fluence-ai-api-key` / `codex-fluence-api-key` → literal key in `~/.config/opencode/opencode.json`).
+- Optional secret setting `apiKey`: `bb plugin config ai-spend set apiKey <key>` (read-only fallback order: plugin setting → `FLUENCE_API_KEY` → macOS Keychain `fluence-ai-api-key` / `codex-fluence-api-key` → literal key in `~/.config/opencode/opencode.json` → literal key in Pi's `models.json` or `auth.json`).
 - Optional `baseUrl` setting defaults to `https://api.fluence.cloud/v1`.
 - Never prints or logs API keys or secrets.
 - Uses read-only metadata/usage endpoints and local logs only; never triggers paid inference calls.

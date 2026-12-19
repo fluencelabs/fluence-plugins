@@ -13,8 +13,8 @@ import { localDayString, matchCatalogModel, shiftUtcDay } from "./spend-engine.m
 */
 
 export const RANKING_URL = "https://inference.fluence.cloud";
-/** Grows when the rows mean something new. */
-const ENGINE = "1";
+/** Grows when the rows mean something new. 2: Pi's sessions. The server keeps Pi's rows when engine 1 sends the same days. */
+const ENGINE = "2";
 const YEAR = 363;
 const MAX_ROWS = 6000;
 const SQUARES = 24;
@@ -148,9 +148,12 @@ export function writeSource(source, homeDir = os.homedir()) {
   renameSync(draft, file);
 }
 
+/** The hosts of AI Spend by name. The site tells BB, VS Code and the rest apart; the machine's label names the host. */
+const HOSTS = { bb: "BB", cli: "Terminal", vscode: "VS Code", orca: "Orca", claude: "Claude Code", pi: "Pi", cmux: "cmux", opencode: "OpenCode" };
+
 /** @param {string} client @param {string} [platform] */
 export const machineLabel = (client, platform = process.platform) =>
-  `${platform === "darwin" ? "Mac" : platform === "win32" ? "Windows" : "Linux"} · ${{ bb: "BB", cli: "Terminal", vscode: "VS Code" }[client] ?? client}`;
+  `${platform === "darwin" ? "Mac" : platform === "win32" ? "Windows" : "Linux"} · ${/** @type {Record<string, string>} */ (HOSTS)[client] ?? client}`;
 
 class RankingError extends Error {
   /** @param {number} status @param {string} message */
@@ -174,14 +177,16 @@ async function call(route, { origin = RANKING_URL, fetchImpl = fetch, timeoutMs 
 
 /**
  * Starts joining from this machine. The person finishes in the browser at `url`; `claimJoin` then collects the token.
- * @param {{ client: "bb" | "cli" | "vscode", report: import("./spend-engine.mjs").SpendReport, homeDir?: string, origin?: string, fetchImpl?: typeof fetch }} options
+ * @param {{ client: keyof typeof HOSTS, report: import("./spend-engine.mjs").SpendReport, homeDir?: string, origin?: string, fetchImpl?: typeof fetch }} options
  */
 export async function startJoin({ client, report, homeDir = os.homedir(), origin, fetchImpl }) {
   const source = readSource(homeDir);
   writeSource(source, homeDir);
   const { body } = await call("/api/top/link", {
     method: "POST", origin, fetchImpl,
-    body: JSON.stringify({ machine: source.machine, client, label: machineLabel(client), ...preview(report) }),
+    body: JSON.stringify({
+      machine: source.machine, client: client === "bb" || client === "vscode" ? client : "cli", label: machineLabel(client), ...preview(report),
+    }),
   });
   return /** @type {{ url: string, code: string, secret: string }} */ (body);
 }
@@ -199,12 +204,14 @@ export async function claimJoin({ code, secret, homeDir = os.homedir(), origin, 
 
 /**
  * Sends the days since the last sync and the week before them, and answers the person's place. Null when this machine has
- * not joined, or no longer belongs to an account.
+ * not joined, or no longer belongs to an account. Days with logs this Node cannot read would replace fuller ones sent by
+ * another client, so nothing goes out and the last place stands.
  * @param {{ usage: import("./spend-engine.mjs").Usage, homeDir?: string, origin?: string, fetchImpl?: typeof fetch }} options
  */
 export async function syncRanking({ usage, homeDir = os.homedir(), origin, fetchImpl }) {
   const source = readSource(homeDir);
   if (!source.token || usage.catalog.length === 0) return null;
+  if (usage.unreadLogs) return source.place;
   const week = shiftUtcDay(usage.now.toISOString().slice(0, 10), -7);
   const since = source.through ? shiftUtcDay(source.through, -3) : undefined;
   const { from, to, rows, plans } = rankingRows(usage, since && since < week ? since : since && week);
@@ -214,11 +221,13 @@ export async function syncRanking({ usage, homeDir = os.homedir(), origin, fetch
       body: JSON.stringify({ engine: ENGINE, from, to, plans, rows }),
     });
     const place = /** @type {import("./ranking.mjs").Place} */ (body);
+    // The person left, or joined anew, while this was on its way.
+    if (readSource(homeDir).token !== source.token) return null;
     writeSource({ ...source, through: usage.now.toISOString().slice(0, 10), at: usage.now.getTime(), place }, homeDir);
     return place;
   } catch (error) {
     if (!(error instanceof RankingError) || error.status !== 401) throw error;
-    writeSource({ machine: source.machine, ...UNLINKED }, homeDir);
+    if (readSource(homeDir).token === source.token) writeSource({ machine: source.machine, ...UNLINKED }, homeDir);
     return null;
   }
 }
@@ -267,6 +276,8 @@ export async function rankingState({ usage, report, force = false, homeDir = os.
     const fresh = !force && last && usage.now.getTime() - at < SYNC_EVERY;
     const place = fresh ? last : await syncRanking({ usage, homeDir, origin, fetchImpl });
     if (place) return { state: "joined", ...place };
+    // Still linked, with nothing to send yet: never offer the place this person already has.
+    if (readSource(homeDir).token) return last ? { state: "joined", ...last } : { state: "closed" };
   }
   const offer = await wouldBe(report.periods["30d"].totalTokens, { origin, fetchImpl });
   return offer ? { state: "offer", ...offer } : { state: "closed" };

@@ -156,6 +156,7 @@ export const spendReportSchema = z.object({
   plan: planSummarySchema.nullable(),
   balanceUsd: z.number().nullable(),
   balanceLabel: z.string().nullable(),
+  accountUnavailable: z.boolean().optional(),
 });
 
 export const threadReceiptSchema = z.object({

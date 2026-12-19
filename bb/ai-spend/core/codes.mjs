@@ -16,6 +16,7 @@ export const TOOLS = {
   cp: ["copilot", "Copilot"],
   cn: ["cline", "Cline"],
   rc: ["roo-code", "Roo Code"],
+  pi: ["pi", "Pi"],
   xx: ["other", "Other"],
 };
 

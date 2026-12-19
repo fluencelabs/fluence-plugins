@@ -27,6 +27,8 @@ const execFileAsync = promisify(execFile);
 export const DEFAULT_BASE_URL = "https://api.fluence.cloud/v1";
 export const FLUENCE_SIGNUP_URL = "https://inference.fluence.cloud/r/6xvt5mm99b";
 export const FLUENCE_INIT_CMD = "npx fluence-ai init";
+/** The `code` of the error when the account's usage could not be read. */
+export const FLUENCE_UNAVAILABLE = "fluence_unavailable";
 export const PERIOD_KEYS = /** @type {const} */ (["all", "30d", "7d", "today"]);
 
 const DAY_MS = 86_400_000;
@@ -146,6 +148,9 @@ const PROVIDER_DISPLAY_NAMES = {
   alibaba: "Alibaba",
   volcengine: "Volcengine",
   minimax: "MiniMax",
+  opencode: "OpenCode Zen",
+  huggingface: "Hugging Face",
+  "vercel-ai-gateway": "Vercel AI Gateway",
 };
 
 const KEYCHAIN_SERVICES = ["fluence-ai-api-key", "codex-fluence-api-key"];
@@ -160,7 +165,7 @@ const catalogCache = new Map();
  * @typedef {[day: string, input: number, output: number, cached: number, model: string, unsplit: number, via: "" | "fluence" | "gateway", utcDay: string]} DailyUsage
  */
 
-/** @typedef {{ mtimeMs: number, size: number, days: Array<DailyUsage>, answers?: string }} FileScan */
+/** @typedef {{ mtimeMs: number, size: number, days: Array<DailyUsage>, answers?: string, hasCopies?: boolean }} FileScan */
 
 /** @type {Map<string, FileScan>} */
 const fileScanCache = new Map();
@@ -523,6 +528,36 @@ function readJsonSafe(filePath) {
 }
 
 /**
+ * Parse settings as OpenCode and Pi do: with comments and trailing commas. Null on a missing or broken file.
+ * @param {string} filePath
+ * @returns {any}
+ */
+function readSettings(filePath) {
+  try {
+    const outsideStrings = (text, pattern) => text.replace(pattern, (found) => (found[0] === '"' ? found : ""));
+    const text = readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
+    const bare = outsideStrings(text, /"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g);
+    return JSON.parse(outsideStrings(bare, /"(?:\\.|[^"\\])*"|,(?=\s*[}\]])/g));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * OpenCode's settings: `opencode.jsonc` next to `opencode.json` is read too, and its values win.
+ * @param {string} configPath
+ * @returns {Record<string, any> | null}
+ */
+function readOpenCodeSettings(configPath) {
+  const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  const merge = (under, over) => (isRecord(under) && isRecord(over)
+    ? Object.fromEntries([...new Set([...Object.keys(under), ...Object.keys(over)])].map((key) => [key, key in over ? merge(under[key], over[key]) : under[key]]))
+    : over);
+  const files = [configPath, ...(path.basename(configPath) === "opencode.json" ? [`${configPath}c`] : [])].map(readSettings).filter(isRecord);
+  return files.length > 0 ? files.reduce(merge) : null;
+}
+
+/**
  * Check if a string looks like a non-placeholder literal API key.
  * @param {unknown} value
  * @returns {string | null}
@@ -531,7 +566,7 @@ function normalizeLiteralKey(value) {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   if (!trimmed) return null;
-  if (trimmed.startsWith("{env:") || trimmed.startsWith("$") || trimmed.startsWith("${")) return null;
+  if (trimmed.startsWith("{env:") || /^[$!]/.test(trimmed)) return null;
   return trimmed;
 }
 
@@ -540,17 +575,20 @@ function normalizeLiteralKey(value) {
  * 1. Explicit plugin setting `apiKey`
  * 2. `process.env.FLUENCE_API_KEY`
  * 3. macOS Keychain (`fluence-ai-api-key`, then `codex-fluence-api-key`)
- * 4. Literal key in `~/.config/opencode/opencode.json`
+ * 4. Literal key in `~/.config/opencode/opencode.json` or `opencode.jsonc`
+ * 5. Literal key in Pi's `~/.pi/agent/models.json` or `auth.json`
+ * A provider named `fluence` at somebody else's address has somebody else's key, which must not go to Fluence.
  *
  * @param {{
  *   settingApiKey?: string | null,
+ *   baseUrl?: string,
  *   env?: Record<string, string | undefined>,
  *   platform?: string,
  *   homeDir?: string,
  *   opencodeConfigPath?: string,
  *   execFileImpl?: (file: string, args: string[], opts?: any) => Promise<{ stdout: string, stderr: string }>,
  * }} [options]
- * @returns {Promise<{ apiKey: string | null, source: "setting" | "env" | "keychain" | "opencode" | null }>}
+ * @returns {Promise<{ apiKey: string | null, source: "setting" | "env" | "keychain" | "opencode" | "pi" | null }>}
  */
 export async function resolveFluenceApiKey(options = {}) {
   const fromSetting = normalizeLiteralKey(options.settingApiKey);
@@ -580,72 +618,134 @@ export async function resolveFluenceApiKey(options = {}) {
 
   const homeDir = options.homeDir ?? os.homedir();
   const configPath = options.opencodeConfigPath ?? path.join(homeDir, ".config", "opencode", "opencode.json");
-  const config = readJsonSafe(configPath);
-  if (config && typeof config === "object") {
-    const candidates = [
-      config.providers?.fluence?.settings?.apiKey,
-      config.providers?.fluence?.options?.apiKey,
-      config.providers?.fluence?.apiKey,
-      config.provider?.fluence?.settings?.apiKey,
-      config.provider?.fluence?.options?.apiKey,
-      config.provider?.fluence?.apiKey,
-    ];
-    for (const candidate of candidates) {
-      const key = normalizeLiteralKey(candidate);
-      if (key) return { apiKey: key, source: "opencode" };
-    }
+  const config = readOpenCodeSettings(configPath);
+  for (const entry of [config?.providers?.fluence, config?.provider?.fluence]) {
+    const url = openCodeBaseUrl(entry);
+    if (url && !isFluenceUrl(url, options.baseUrl)) continue;
+    const key = [entry?.settings?.apiKey, entry?.options?.apiKey, entry?.apiKey].map(normalizeLiteralKey).find(Boolean);
+    if (key) return { apiKey: key, source: "opencode" };
+  }
+
+  const { auth, providers } = readPiSetup(piAgentDir(homeDir, piEnv(options)), options.baseUrl);
+  if (piBaseUrls(providers.fluence).every((url) => isFluenceUrl(url, options.baseUrl))) {
+    const key = normalizeLiteralKey(auth.fluence?.key) ?? normalizeLiteralKey(providers.fluence?.apiKey);
+    if (key) return { apiKey: key, source: "pi" };
   }
 
   return { apiKey: null, source: null };
 }
 
 /**
+ * Whether an address is Fluence's, or the one the host is set to.
+ * @param {unknown} url @param {string} [baseUrl]
+ */
+function isFluenceUrl(url, baseUrl) {
+  const plain = (value) => String(value ?? "").trim().replace(/\/+$/, "").toLowerCase();
+  return /^https:\/\/api\.fluence\.cloud(:443)?(\/|$)/.test(plain(url)) || Boolean(baseUrl && plain(url) === plain(baseUrl));
+}
+
+/** The provider names Fluence's own setup writes. */
+const isFluenceName = (providerId) => providerId === "fluence" || providerId === "fluence-anthropic";
+
+/** A provider's ID in the report. Somebody else's gateway under Fluence's name is not Fluence. */
+const apiIdOf = (providerId) => (isFluenceName(providerId) ? "other" : providerId);
+
+/** @param {any} entry */
+const openCodeBaseUrl = (entry) =>
+  entry?.options?.baseURL ?? entry?.options?.baseUrl ?? entry?.settings?.baseURL ?? entry?.settings?.baseUrl ?? entry?.baseURL ?? entry?.baseUrl;
+
+/** Every address a Pi provider may call: its own, and those of single models. @param {any} entry @returns {string[]} */
+const piBaseUrls = (entry) => [entry?.baseUrl, ...(Array.isArray(entry?.models) ? entry.models.map((model) => model?.baseUrl) : [])].filter(Boolean);
+
+/** A given home directory stands alone: the settings of the running process describe another one. */
+const piEnv = (options) => options.env ?? (options.homeDir === undefined ? process.env : {});
+
+/** @param {string} homeDir @param {Record<string, string | undefined>} env */
+function piAgentDir(homeDir, env) {
+  return piPath(env.PI_CODING_AGENT_DIR, homeDir) ?? path.join(homeDir, ".pi", "agent");
+}
+
+/** @param {unknown} raw @param {string} homeDir */
+function piPath(raw, homeDir) {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const full = raw.trim().replace(/^~(?=$|[\\/])/, () => homeDir);
+  return path.isAbsolute(full) ? full : null;
+}
+
+/**
+ * How Pi signs in to each provider, and the providers the person added.
+ * @param {string} agentDir
+ * @param {string} [baseUrl]
+ * @returns {{ auth: Record<string, any>, providers: Record<string, any>, baseUrl?: string }}
+ */
+function readPiSetup(agentDir, baseUrl) {
+  const record = (value) => (value && typeof value === "object" ? value : {});
+  return {
+    auth: record(readJsonSafe(path.join(agentDir, "auth.json"))),
+    providers: record(readSettings(path.join(agentDir, "models.json"))?.providers),
+    baseUrl,
+  };
+}
+
+/** @param {unknown} url */
+const isLocalUrl = (url) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(String(url ?? "").trim());
+
+/**
  * Inspect `~/.config/opencode/opencode.json` for explicitly configured third-party metered providers.
  * @param {string} configPath
  * @param {Record<string, any> | null} [parsedConfig]
- * @returns {{ meteredProviders: Set<string>, anthropicHasApiKey: boolean }}
+ * @param {string} [ownBaseUrl]
+ * @returns {{ meteredProviders: Set<string>, fluenceProviders: Set<string>, anthropicHasApiKey: boolean }}
  */
-function inspectOpenCodeConfig(configPath, parsedConfig) {
+function inspectOpenCodeConfig(configPath, parsedConfig, ownBaseUrl) {
   const meteredProviders = new Set();
+  const fluenceProviders = new Set(["fluence", "fluence-anthropic"]);
   let anthropicHasApiKey = false;
-  const config = parsedConfig ?? readJsonSafe(configPath);
+  const config = parsedConfig ?? readOpenCodeSettings(configPath);
   if (!config || typeof config !== "object") {
-    return { meteredProviders, anthropicHasApiKey };
+    return { meteredProviders, fluenceProviders, anthropicHasApiKey };
   }
   const tables = [config.providers, config.provider].filter((t) => t && typeof t === "object");
   for (const table of tables) {
     for (const [rawId, entry] of Object.entries(table)) {
       const id = String(rawId).trim().toLowerCase();
       if (!id || !entry || typeof entry !== "object") continue;
-      const baseUrl = entry.options?.baseURL ?? entry.options?.baseUrl ?? entry.settings?.baseURL ?? entry.settings?.baseUrl ?? entry.baseURL ?? entry.baseUrl;
+      const baseUrl = openCodeBaseUrl(entry);
       const apiKey = entry.options?.apiKey ?? entry.settings?.apiKey ?? entry.apiKey;
+      if (isFluenceUrl(baseUrl, ownBaseUrl)) {
+        fluenceProviders.add(id);
+        continue;
+      }
+      const isNamesake = isFluenceName(id) && /^https?:/i.test(String(baseUrl ?? "").trim());
+      if (isNamesake) fluenceProviders.delete(id);
       // A model served on this machine is not a metered API.
-      if (/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(String(baseUrl ?? "").trim())) continue;
+      if (isLocalUrl(baseUrl)) continue;
       const hasCustomEndpoint = typeof baseUrl === "string" && baseUrl.trim().length > 0;
       const hasApiKey = typeof apiKey === "string" && apiKey.trim().length > 0;
       if (id === "anthropic" && hasApiKey) {
         anthropicHasApiKey = true;
       }
-      if (EXCLUDED_EXTERNAL_PROVIDERS.has(id)) continue;
+      if (EXCLUDED_EXTERNAL_PROVIDERS.has(id) && !isNamesake) continue;
       if (hasCustomEndpoint || hasApiKey) {
         meteredProviders.add(id);
       }
     }
   }
-  return { meteredProviders, anthropicHasApiKey };
+  return { meteredProviders, fluenceProviders, anthropicHasApiKey };
 }
 
 /**
  * Decide whether a local OpenCode provider + model row is a metered external API call.
  * @param {string} providerId
  * @param {string} modelId
- * @param {{ meteredProviders: Set<string>, anthropicHasApiKey: boolean }} configMeta
+ * @param {{ meteredProviders?: Set<string>, fluenceProviders?: Set<string>, anthropicHasApiKey?: boolean }} configMeta
  * @returns {boolean}
  */
 export function isMeteredExternalProvider(providerId, modelId, configMeta) {
   const prov = String(providerId || "").trim().toLowerCase();
   if (!prov) return false;
-  if (EXCLUDED_EXTERNAL_PROVIDERS.has(prov)) return false;
+  if (configMeta?.fluenceProviders?.has(prov)) return false;
+  if (EXCLUDED_EXTERNAL_PROVIDERS.has(prov) && !(isFluenceName(prov) && configMeta?.meteredProviders?.has(prov))) return false;
   if (isFreeModel(prov, modelId)) return false;
   if (prov === "opencode") return false;
   if (prov === "anthropic") {
@@ -756,6 +856,7 @@ async function querySqliteJson(dbPath, sql, execImpl) {
  * @param {{
  *   dbPath?: string,
  *   opencodeConfigPath?: string,
+ *   opencodeConfig?: Record<string, any> | null,
  *   homeDir?: string,
  *   catalog?: Array<Record<string, any>>,
  *   sinceMs?: number,
@@ -766,13 +867,14 @@ export async function scanOpenCodeExternalUsage(options = {}) {
   const homeDir = options.homeDir ?? os.homedir();
   const dbPath = options.dbPath ?? path.join(homeDir, ".local", "share", "opencode", "opencode.db");
   const configPath = options.opencodeConfigPath ?? path.join(homeDir, ".config", "opencode", "opencode.json");
-  const configMeta = inspectOpenCodeConfig(configPath);
+  const configMeta = inspectOpenCodeConfig(configPath, options.opencodeConfig, options.baseUrl);
   const sinceMs = Math.max(0, Math.floor(options.sinceMs ?? 0));
 
   const sql = [
-    "SELECT",
-    "  session_id,",
+    // A forked session copies its answers: DISTINCT reads each once.
+    "SELECT DISTINCT",
     "  time_created,",
+    "  json_extract(data, '$.time.completed') AS completed,",
     "  json_extract(data, '$.model.providerID') AS provider_id,",
     "  json_extract(data, '$.model.id') AS model_id,",
     "  COALESCE(json_extract(data, '$.cost'), 0) AS cost,",
@@ -820,7 +922,7 @@ export async function scanOpenCodeExternalUsage(options = {}) {
 
     entries.push({
       source: "OpenCode",
-      providerId,
+      providerId: apiIdOf(providerId),
       modelId: modelId || "unknown",
       timestampMs,
       day: localDayString(timestampMs),
@@ -1047,7 +1149,7 @@ export async function fetchFluenceData(options) {
   // A partial refresh would pair missing period totals with a populated map.
   const unavailable = [allRes, d30Res, d7Res, todayRes].every(res => res.status === 401 || res.status === 403);
   if (!unavailable && Object.values(summaries).some(stats => !stats)) {
-    throw new Error("Incomplete Fluence usage report");
+    throw Object.assign(new Error("Incomplete Fluence usage report"), { code: FLUENCE_UNAVAILABLE });
   }
 
   const keyPlan = keyRes.ok ? (keyRes.data?.data?.plan ?? keyRes.data?.plan ?? null) : null;
@@ -1414,7 +1516,7 @@ const answerKey = id => createHash("sha1").update(id).digest("base64url").slice(
  * Forked and resumed sessions copy earlier answers, so an answer counted in another file is left out.
  * @param {string} filePath
  * @param {Set<string>} counted
- * @returns {Promise<{ days: Array<DailyUsage>, answers: string }>}
+ * @returns {Promise<{ days: Array<DailyUsage>, answers: string[], hasCopies: boolean }>}
  */
 async function parseClaudeJsonlStream(filePath, counted) {
   /** @type {Map<string, { day: string, utcDay: string, model: string, via: "" | "fluence" | "gateway", input: number, output: number, cached: number, total: number }>} */
@@ -1478,16 +1580,62 @@ async function parseClaudeJsonlStream(filePath, counted) {
   /** @type {Map<string, DailyUsage>} */
   const totals = new Map();
   const answers = [];
+  let hasCopies = false;
   for (const [id, { day, utcDay, model, via, input, output, cached }] of byMessageId) {
     if (!id.startsWith("anon:")) {
       const key = answerKey(id);
-      if (counted.has(key)) continue;
-      counted.add(key);
+      if (counted.has(key)) {
+        hasCopies = true;
+        continue;
+      }
       answers.push(key);
     }
     addDailyUsage(totals, [day, input, output, cached, model, 0, via, utcDay]);
   }
-  return { days: Array.from(totals.values()), answers: answers.join(" ") };
+  return { days: Array.from(totals.values()), answers, hasCopies };
+}
+
+/**
+ * Read the logs that changed since the last scan. An answer counted in an unchanged log stays there. A log that left out
+ * answers because another one had them is read again when an indexed log is deleted: it may hold the last copy.
+ * @param {string} tool
+ * @param {Array<{ filePath: string, mtimeMs: number, size: number }>} files
+ * @param {(filePath: string, counted: Set<string>) => Promise<{ days: Array<any>, answers: string[], hasCopies: boolean }>} parse
+ * @returns {Promise<boolean>} whether anything changed
+ */
+async function indexSessionLogs(tool, files, parse) {
+  const keyOf = (file) => `${tool}:${file.filePath}`;
+  const present = new Set(files.map(keyOf));
+  const gone = [...fileScanCache.keys()].filter((key) => key.startsWith(`${tool}:`) && !present.has(key) && !existsSync(key.slice(tool.length + 1)));
+  const lostAnswers = gone.some((key) => fileScanCache.get(key).answers);
+  for (const key of gone) fileScanCache.delete(key);
+
+  const isFresh = (file) => {
+    const scan = fileScanCache.get(keyOf(file));
+    // An index from before `hasCopies` does not say.
+    return scan?.mtimeMs === file.mtimeMs && scan.size === file.size && !(lostAnswers && scan.hasCopies !== false);
+  };
+  const changed = files.filter((file) => !isFresh(file));
+  if (changed.length === 0) return gone.length > 0;
+
+  const counted = new Set();
+  for (const file of files) {
+    if (!isFresh(file)) continue;
+    const { answers } = fileScanCache.get(keyOf(file));
+    if (answers) for (const key of answers.split(" ")) counted.add(key);
+  }
+  for (const file of changed) {
+    const { mtimeMs, size } = file;
+    try {
+      const { days, answers, hasCopies } = await parse(file.filePath, counted);
+      for (const key of answers) counted.add(key);
+      fileScanCache.set(keyOf(file), { mtimeMs, size, days, answers: answers.join(" "), hasCopies });
+    } catch {
+      // Never keep a partial read: the next scan tries again.
+      fileScanCache.delete(keyOf(file));
+    }
+  }
+  return true;
 }
 
 /**
@@ -1507,29 +1655,10 @@ async function scanClaudeCodeUsage(options = {}) {
   const files = walkMatchingFiles(rootDir, 5, (name) => name.endsWith(".jsonl"), sinceMs);
   const entries = [];
   const fluenceActivity = [];
-  const isFresh = (file) => {
-    const scan = fileScanCache.get(`claude:${file.filePath}`);
-    return scan?.mtimeMs === file.mtimeMs && scan.size === file.size;
-  };
-  const changed = files.filter((file) => !isFresh(file));
-  const dirty = changed.length > 0;
-
-  if (dirty) {
-    const counted = new Set();
-    for (const file of files) {
-      if (!isFresh(file)) continue;
-      const { answers } = fileScanCache.get(`claude:${file.filePath}`);
-      if (answers) for (const key of answers.split(" ")) counted.add(key);
-    }
-    for (const file of changed) {
-      const { mtimeMs, size } = file;
-      const scan = await parseClaudeJsonlStream(file.filePath, counted).catch(() => ({ days: [], answers: "" }));
-      fileScanCache.set(`claude:${file.filePath}`, { mtimeMs, size, ...scan });
-    }
-  }
+  const dirty = await indexSessionLogs("claude", files, parseClaudeJsonlStream);
 
   for (const file of files) {
-    const { days } = fileScanCache.get(`claude:${file.filePath}`);
+    const { days = [] } = fileScanCache.get(`claude:${file.filePath}`) ?? {};
     for (const [day, inputTokens, outputTokens, cachedTokens, model, , via, utcDay] of days) {
       const timestampMs = Date.parse(`${day}T12:00:00`);
       if (sinceMs > 0 && timestampMs < sinceMs) continue;
@@ -1741,11 +1870,19 @@ async function scanCodexUsage(options = {}) {
 
   // Bound simultaneous decoders during the first index of a large archive.
   const pending = files.values();
+  const canReadArchives = typeof zlib.createZstdDecompress === "function";
+  let unreadLogs = 0;
   async function indexRollouts() {
     for (const file of pending) {
       const cacheKey = `codex:${file.filePath}`;
       const cached = fileScanCache.get(cacheKey);
       if (cached && cached.mtimeMs === file.mtimeMs && cached.size === file.size) continue;
+      if (!canReadArchives && file.filePath.endsWith(".zst")) {
+        // Left out of the index, so that a newer Node reads it.
+        fileScanCache.delete(cacheKey);
+        unreadLogs++;
+        continue;
+      }
       try {
         const { days } = await parseCodexJsonlStream(file);
         fileScanCache.set(cacheKey, { mtimeMs: file.mtimeMs, size: file.size, days });
@@ -1784,7 +1921,7 @@ async function scanCodexUsage(options = {}) {
     }
   }
 
-  return { entries, fluenceActivity, dirty };
+  return { entries, fluenceActivity, dirty, unreadLogs };
 }
 
 function localUsage(toolId, toolName, modelName, timestampMs, inputTokens, outputTokens, cachedTokens) {
@@ -1892,13 +2029,15 @@ async function scanOpenCodeCombinedUsage(options = {}) {
     return { externalEntries: [], subscriptionEntries: [], fluenceActivity: [] };
   }
   const configPath = options.opencodeConfigPath ?? path.join(homeDir, ".config", "opencode", "opencode.json");
-  const configMeta = inspectOpenCodeConfig(configPath, options.opencodeConfig);
+  const configMeta = inspectOpenCodeConfig(configPath, options.opencodeConfig, options.baseUrl);
   const sinceMs = Math.max(0, Math.floor(options.sinceMs ?? 0));
   const catalog = options.catalog ?? [];
 
   const sql = [
-    "SELECT",
+    // A forked session copies its answers: DISTINCT reads each once.
+    "SELECT DISTINCT",
     "  time_created,",
+    "  json_extract(data, '$.time.completed') AS completed,",
     "  json_extract(data, '$.model.providerID') AS provider_id,",
     "  json_extract(data, '$.model.id') AS model_id,",
     "  COALESCE(json_extract(data, '$.cost'), 0) AS cost,",
@@ -1939,7 +2078,7 @@ async function scanOpenCodeCombinedUsage(options = {}) {
 
     const day = localDayString(timestampMs);
     const family = classifyModelFamily(modelId);
-    if (providerId === "fluence" || providerId === "fluence-anthropic") {
+    if (configMeta.fluenceProviders.has(providerId)) {
       fluenceActivity.push({ day, family, toolId: "opencode", totalTokens });
       continue;
     }
@@ -1959,7 +2098,7 @@ async function scanOpenCodeCombinedUsage(options = {}) {
         source: "OpenCode",
         toolId: "opencode",
         family,
-        providerId,
+        providerId: apiIdOf(providerId),
         modelId: modelId || "unknown",
         timestampMs,
         day,
@@ -1997,6 +2136,166 @@ async function scanOpenCodeCombinedUsage(options = {}) {
   }
 
   return { externalEntries, subscriptionEntries, fluenceActivity };
+}
+
+/** Providers of Pi that only take a plan. The others take a plan when the person signed in with an account. */
+const PI_PLAN_PROVIDERS = /^(?:openai-codex|github-copilot|google-ai-ultra|kimi-coding|opencode-go|zai|zai-coding-cn|(?:qwen|xiaomi)-token-plan.*)$/;
+const PI_ACCOUNT_PROVIDERS = new Set(["anthropic", "openai", "xai", "meta"]);
+const LOCAL_PROVIDERS = new Set(["ollama", "lmstudio", "llama.cpp", "llama-cpp"]);
+
+/** Pi's names for metered APIs that the report knows under another one. */
+const PI_API_IDS = {
+  openai: "openai-native",
+  "amazon-bedrock": "bedrock",
+  "google-vertex": "vertex",
+  "azure-openai-responses": "azure",
+  moonshotai: "moonshot",
+  "moonshotai-cn": "moonshot",
+  "minimax-cn": "minimax",
+};
+
+/**
+ * One local day of one model of one provider in one Pi session.
+ * @typedef {[day: string, input: number, cacheRead: number, cacheWrite: number, output: number, model: string, provider: string, cost: number]} PiDailyUsage
+ */
+
+/**
+ * Parse a Pi session. `/fork` and `/clone` copy earlier entries, so an answer counted in another session is left out.
+ * Summaries and tools that asked a model record usage without naming it: they belong to the model at work.
+ * @param {string} filePath
+ * @param {Set<string>} counted
+ * @returns {Promise<{ days: Array<PiDailyUsage>, answers: string[], hasCopies: boolean }>}
+ */
+async function parsePiSession(filePath, counted) {
+  /** @type {Map<string, PiDailyUsage>} */
+  const totals = new Map();
+  const answers = new Set();
+  let hasCopies = false;
+  let current = null;
+  const stream = createReadStream(filePath, { encoding: "utf8", highWaterMark: 256 * 1024 });
+  const rl = createInterface({ input: stream, crlfDelay: Infinity });
+  try {
+    for await (const line of rl) {
+      if (!line.includes('"usage"')) continue;
+      let entry;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      const source = entry?.type === "message" ? entry.message : entry;
+      if (source?.provider && source.model) {
+        current = { provider: String(source.provider).trim().toLowerCase(), model: String(source.model).trim().toLowerCase() };
+      }
+      const usage = source?.usage;
+      if (!usage || typeof usage !== "object" || !current) continue;
+
+      const count = (value) => Math.max(0, Number(value) || 0);
+      // The input leaves the cache out, and the output includes reasoning.
+      const [input, cacheRead, cacheWrite, output] = [usage.input, usage.cacheRead, usage.cacheWrite, usage.output].map(count);
+      const total = input + cacheRead + cacheWrite + output;
+      const timestampMs = toEpochMs(source.timestamp) || toEpochMs(entry.timestamp);
+      if (total <= 0 || timestampMs <= 0) continue;
+
+      const key = answerKey([timestampMs, source.responseId ?? entry.id ?? "", total].join("|"));
+      if (answers.has(key)) continue;
+      if (counted.has(key)) {
+        hasCopies = true;
+        continue;
+      }
+      answers.add(key);
+
+      const { provider, model } = current;
+      const day = localDayString(timestampMs);
+      const row = totals.get([day, model, provider].join("|")) ?? [day, 0, 0, 0, 0, model, provider, 0];
+      row[1] += input;
+      row[2] += cacheRead;
+      row[3] += cacheWrite;
+      row[4] += output;
+      row[7] += count(usage.cost?.total);
+      totals.set([day, model, provider].join("|"), row);
+    }
+  } finally {
+    rl.close();
+    stream.destroy();
+  }
+  return { days: Array.from(totals.values()), answers: [...answers], hasCopies };
+}
+
+/**
+ * Who pays for a Pi answer: the Fluence account, a metered API, a plan, or nobody.
+ * @param {string} provider
+ * @param {string} model
+ * @param {number} cost
+ * @param {ReturnType<typeof readPiSetup>} setup
+ * @returns {"fluence" | "api" | "plan" | "free"}
+ */
+function piPayer(provider, model, cost, { auth, providers, baseUrl }) {
+  const added = providers[provider];
+  const urls = piBaseUrls(added);
+  if ((urls.length > 0 || isFluenceName(provider)) && urls.every((url) => isFluenceUrl(url, baseUrl))) return "fluence";
+  if (PI_PLAN_PROVIDERS.test(provider)) return "plan";
+  if (PI_ACCOUNT_PROVIDERS.has(provider) && auth[provider]?.type === "oauth") return "plan";
+  if (LOCAL_PROVIDERS.has(provider) || isLocalUrl(added?.baseUrl) || isFreeModel(provider, model)) return "free";
+  return added || cost > 0 || KNOWN_METERED_PROVIDERS.has(provider) || PI_ACCOUNT_PROVIDERS.has(provider) || PI_API_IDS[provider] ? "api" : "free";
+}
+
+/**
+ * Scan Pi's sessions (`~/.pi/agent/sessions/**\/*.jsonl`).
+ * @param {{ homeDir: string, env: Record<string, string | undefined>, catalog: Array<Record<string, any>>, sinceMs: number, baseUrl?: string }} options
+ */
+async function scanPiUsage({ homeDir, env, catalog, sinceMs, baseUrl }) {
+  const agentDir = piAgentDir(homeDir, env);
+  const setup = readPiSetup(agentDir, baseUrl);
+  const files = new Map();
+  for (const dir of [
+    path.join(agentDir, "sessions"),
+    piPath(readJsonSafe(path.join(agentDir, "settings.json"))?.sessionDir, homeDir),
+    piPath(env.PI_CODING_AGENT_SESSION_DIR, homeDir),
+  ]) {
+    for (const file of walkMatchingFiles(dir, 4, (name) => name.endsWith(".jsonl"), sinceMs)) files.set(file.filePath, file);
+  }
+  const dirty = await indexSessionLogs("pi", [...files.values()], parsePiSession);
+
+  const externalEntries = [];
+  const subscriptionEntries = [];
+  const fluenceActivity = [];
+  /** @type {Map<string, number>} */
+  const plans = new Map();
+  for (const filePath of files.keys()) {
+    for (const [day, uncachedInput, cacheRead, cacheWrite, output, model, provider, cost] of fileScanCache.get(`pi:${filePath}`)?.days ?? []) {
+      const timestampMs = Date.parse(`${day}T12:00:00`);
+      if (timestampMs < sinceMs) continue;
+      const family = classifyModelFamily(model);
+      const inputTokens = uncachedInput + cacheRead + cacheWrite;
+      const totalTokens = inputTokens + output;
+      const payer = piPayer(provider, model, cost, setup);
+      if (payer === "fluence") {
+        fluenceActivity.push({ day, family, toolId: "pi", totalTokens });
+        continue;
+      }
+      if (payer === "api") {
+        const priced = priceTokensAgainstCatalog({ uncachedInput, cacheRead, cacheWrite, output }, matchCatalogModel(model, catalog));
+        const externalCost = cost > 0 ? cost : priced.externalCost;
+        const fluenceCost = priced.matched ? priced.fluenceCost : externalCost;
+        externalEntries.push({
+          source: "Pi", toolId: "pi", family, providerId: PI_API_IDS[provider] ?? apiIdOf(provider), modelId: model, timestampMs, day,
+          totalTokens, uncachedInput, cacheRead, cacheWrite, output,
+          externalCost, fluenceCost, wouldSave: Math.max(0, externalCost - fluenceCost),
+        });
+        continue;
+      }
+      const isCopilot = provider === "github-copilot";
+      if (payer === "plan" && !isCopilot) plans.set(provider, (plans.get(provider) ?? 0) + totalTokens);
+      subscriptionEntries.push({
+        toolId: isCopilot ? "copilot" : "pi", harnessId: "pi", toolName: isCopilot ? "Copilot" : "Pi",
+        family, model, timestampMs, day, inputTokens, outputTokens: output, cachedTokens: cacheRead, totalTokens,
+      });
+    }
+  }
+  const [leading] = [...plans].sort((a, b) => b[1] - a[1])[0] ?? [];
+  const plan = !leading ? "Free" : leading === "google-ai-ultra" ? "Ultra" : chatgptPlan(setup.auth[leading]?.access) ?? "Plan";
+  return { externalEntries, subscriptionEntries, fluenceActivity, plan, dirty };
 }
 
 /**
@@ -2058,20 +2357,22 @@ function detectCodexPlan(options = {}) {
   const homeDir = options.homeDir ?? os.homedir();
   const authPath = options.codexAuthPath ?? path.join(homeDir, ".codex", "auth.json");
   const authJson = readJsonSafe(authPath);
-  const token = authJson?.tokens?.id_token ?? authJson?.tokens?.access_token;
-  if (typeof token === "string" && token.includes(".")) {
-    try {
-      const parts = token.split(".");
-      if (parts.length >= 2) {
-        const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
-        const planType = payload?.["https://api.openai.com/auth"]?.chatgpt_plan_type;
-        if (planType) return normalizePlanTier(planType, "Plan");
-      }
-    } catch {
-      // Ignore malformed JWT payloads.
-    }
+  return chatgptPlan(authJson?.tokens?.id_token ?? authJson?.tokens?.access_token) ?? "Plan";
+}
+
+/**
+ * The plan named in a ChatGPT token, or null.
+ * @param {unknown} token
+ */
+function chatgptPlan(token) {
+  if (typeof token !== "string" || !token.includes(".")) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8"));
+    const planType = payload?.["https://api.openai.com/auth"]?.chatgpt_plan_type;
+    return planType ? normalizePlanTier(planType, "Plan") : null;
+  } catch {
+    return null;
   }
-  return "Plan";
 }
 
 /**
@@ -2288,6 +2589,7 @@ function pickDefaultDayIndex(activityGrid, bound, periodKey) {
  *   fetchImpl?: typeof fetch,
  *   execFileImpl?: (file: string, args: string[], opts?: any) => Promise<{ stdout: string, stderr: string }>,
  *   bypassCatalogCache?: boolean,
+ *   acceptMissingAccount?: boolean,
  * }} [options]
  */
 export async function collectUsage(options = {}) {
@@ -2300,6 +2602,7 @@ export async function collectUsage(options = {}) {
   const [{ apiKey }, catalog] = await Promise.all([
     options.apiKey !== undefined ? { apiKey: options.apiKey } : resolveFluenceApiKey({
       settingApiKey: options.settingApiKey,
+      baseUrl,
       env: options.env,
       platform: options.platform,
       homeDir: options.homeDir,
@@ -2327,15 +2630,21 @@ export async function collectUsage(options = {}) {
     ensureDiskScanIndexLoaded(resolvedHomeDir);
   }
 
-  const [fluenceData, openCodeCombined, antigravityEntries, geminiEntries, claudePlan, claudeScan, codexScan] =
+  let accountUnavailable = false;
+  const [fluenceData, openCodeCombined, antigravityEntries, geminiEntries, claudePlan, claudeScan, codexScan, piScan] =
     await Promise.all([
       apiKey
-        ? fetchFluenceData({ apiKey, baseUrl, bounds, timeZone, fetchImpl: options.fetchImpl })
+        ? fetchFluenceData({ apiKey, baseUrl, bounds, timeZone, fetchImpl: options.fetchImpl }).catch((error) => {
+            if (!options.acceptMissingAccount || error?.code !== FLUENCE_UNAVAILABLE) throw error;
+            accountUnavailable = true;
+            return null;
+          })
         : Promise.resolve(null),
       scanOpenCodeCombinedUsage({
         dbPath: options.opencodeDbPath,
         opencodeConfigPath: options.opencodeConfigPath,
         opencodeConfig: options.opencodeConfig,
+        baseUrl,
         homeDir: options.homeDir,
         catalog,
         sinceMs,
@@ -2359,9 +2668,10 @@ export async function collectUsage(options = {}) {
         homeDir: options.homeDir,
         sinceMs,
       }),
+      scanPiUsage({ homeDir: resolvedHomeDir, env: piEnv(options), catalog, sinceMs, baseUrl }),
     ]);
 
-  if (useDiskCache && (claudeScan.dirty || codexScan.dirty)) {
+  if (useDiskCache && (claudeScan.dirty || codexScan.dirty || piScan.dirty)) {
     saveDiskScanIndex(resolvedHomeDir);
   }
 
@@ -2370,13 +2680,15 @@ export async function collectUsage(options = {}) {
   const codexEntries = codexScan.entries;
   const claudeEntries = claudeScan.entries.filter((e) => !e.via);
   const gatewayEntries = claudeScan.entries.filter((e) => e.via);
-  const gateway = splitGatewayUsage(gatewayEntries, fluenceData?.summaries.all?.days ?? []);
+  // Without the account nobody can tell which gateway served a call, so those calls wait for it.
+  const gateway = splitGatewayUsage(accountUnavailable ? [] : gatewayEntries, fluenceData?.summaries.all?.days ?? []);
 
   const fluenceActivity = [
     ...openCodeCombined.fluenceActivity,
     ...codexScan.fluenceActivity,
     ...claudeScan.fluenceActivity,
     ...gateway.fluenceActivity,
+    ...piScan.fluenceActivity,
   ];
   const clineEntries = scanClineRooUsage({
     homeDir: options.homeDir,
@@ -2394,9 +2706,10 @@ export async function collectUsage(options = {}) {
     grok: "—",
     opencode: "Free",
     copilot: "Pro",
+    pi: piScan.plan,
   };
 
-  const externalEntries = [...openCodeEntries, ...clineEntries, ...gateway.externalEntries];
+  const externalEntries = [...openCodeEntries, ...clineEntries, ...piScan.externalEntries, ...gateway.externalEntries];
   const subscriptionEntries = [
     ...claudeEntries,
     ...codexEntries,
@@ -2404,11 +2717,13 @@ export async function collectUsage(options = {}) {
     ...geminiEntries,
     ...scanGrokUsage(resolvedHomeDir, sinceMs),
     ...openCodeSubEntries,
+    ...piScan.subscriptionEntries,
   ];
 
   return {
     now, timeZone, bounds, baseUrl, apiKey, catalog, fluenceData, planByTool,
-    externalEntries, subscriptionEntries, gatewayEntries, fluenceActivity,
+    externalEntries, subscriptionEntries, gatewayEntries, fluenceActivity, accountUnavailable,
+    ...(codexScan.unreadLogs > 0 ? { unreadLogs: codexScan.unreadLogs } : {}),
   };
 }
 
@@ -2523,6 +2838,11 @@ export function spendReport(usage) {
         deltaUsd: savedUsd,
         deltaLabel: savedUsd > 0 ? `-${formatUsd(savedUsd)}` : "",
         isSaved: true,
+      });
+    } else if (usage.accountUnavailable) {
+      meteredApiRows.push({
+        id: "fluence", name: "Fluence", tokens: 0, tokensLabel: "–", inputTokens: 0, outputTokens: 0, cachedTokens: 0, inOutLabel: "",
+        paidUsd: 0, paidLabel: "Unavailable", deltaUsd: 0, deltaLabel: "", isSaved: true,
       });
     }
     for (const prov of extByProv.values()) {
@@ -2669,6 +2989,8 @@ export function spendReport(usage) {
     plan: fluenceData?.plan ?? null,
     balanceUsd: fluenceData?.balanceUsd ?? null,
     balanceLabel: fluenceData?.balanceLabel ?? null,
+    ...(usage.accountUnavailable ? { accountUnavailable: true } : {}),
+    ...(usage.unreadLogs ? { unreadLogs: usage.unreadLogs } : {}),
   };
 }
 
@@ -2823,7 +3145,7 @@ export async function buildThreadReceipt(options) {
 
     const rows = await querySqliteJson(dbPath, sql, options.execFileImpl);
     if (rows.length > 0) {
-      const configMeta = inspectOpenCodeConfig(configPath);
+      const configMeta = inspectOpenCodeConfig(configPath, null, options.baseUrl);
       let paidUsd = 0;
       let retailUsd = 0;
       let canSaveUsd = 0;
@@ -2839,7 +3161,7 @@ export async function buildThreadReceipt(options) {
       for (const row of rows) {
         const prov = String(row.provider_id || "").trim().toLowerCase();
         const mod = String(row.model_id || "").trim();
-        const isFluence = prov === "fluence" || prov === "fluence-anthropic";
+        const isFluence = configMeta.fluenceProviders.has(prov);
         const isMetered = isFluence || isMeteredExternalProvider(prov, mod, configMeta);
         if (!isMetered || isFreeModel(prov, mod)) continue;
 

@@ -165,6 +165,10 @@ export interface SpendReport {
   plan: PlanSummary | null;
   balanceUsd: number | null;
   balanceLabel: string | null;
+  /** The figures lack the Fluence account: a host may renew them with others that lack it too. */
+  accountUnavailable?: boolean;
+  /** Compressed Codex logs this Node cannot read; absent when there are none. */
+  unreadLogs?: number;
 }
 
 export interface ThreadReceipt {
@@ -250,6 +254,7 @@ export function priceTokensAgainstCatalog(
 export function isFreeModel(providerId: string, modelId: string): boolean;
 export function resolveFluenceApiKey(options?: {
   settingApiKey?: string | null;
+  baseUrl?: string;
   env?: Record<string, string | undefined>;
   platform?: string;
   homeDir?: string;
@@ -257,13 +262,14 @@ export function resolveFluenceApiKey(options?: {
   execFileImpl?: ExecFileLike;
 }): Promise<{
   apiKey: string | null;
-  source: "setting" | "env" | "keychain" | "opencode" | null;
+  source: "setting" | "env" | "keychain" | "opencode" | "pi" | null;
 }>;
 export function isMeteredExternalProvider(
   providerId: string,
   modelId: string,
   configMeta?: {
     meteredProviders?: Set<string>;
+    fluenceProviders?: Set<string>;
     anthropicHasApiKey?: boolean;
   },
 ): boolean;
@@ -276,6 +282,7 @@ export function fetchModelCatalog(options?: {
 export function scanOpenCodeExternalUsage(options?: {
   dbPath?: string;
   opencodeConfigPath?: string;
+  opencodeConfig?: Record<string, unknown> | null;
   homeDir?: string;
   catalog?: Array<Record<string, unknown>>;
   sinceMs?: number;
@@ -308,6 +315,8 @@ export interface UsageOptions {
   fetchImpl?: FetchLike;
   execFileImpl?: ExecFileLike;
   bypassCatalogCache?: boolean;
+  /** Take the local figures alone when the account cannot be read, instead of failing. For a host that holds no figures for today. */
+  acceptMissingAccount?: boolean;
 }
 export interface Usage {
   now: Date;
@@ -327,7 +336,12 @@ export interface Usage {
   /** Every answer served through a gateway, before the account's own share is taken out. */
   gatewayEntries: Array<Record<string, unknown>>;
   fluenceActivity: Array<Record<string, unknown>>;
+  /** A key is set and the account could not be read: the report says so in Fluence's row. */
+  accountUnavailable?: boolean;
+  /** Compressed Codex logs this Node cannot read; absent when there are none. */
+  unreadLogs?: number;
 }
+export const FLUENCE_UNAVAILABLE: "fluence_unavailable";
 export function collectUsage(options?: UsageOptions): Promise<Usage>;
 export function spendReport(usage: Usage): SpendReport;
 export function buildSpendReport(options?: UsageOptions): Promise<SpendReport>;

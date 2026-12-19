@@ -15,9 +15,24 @@ bb plugin install 'git:https://github.com/fluencelabs/fluence-plugins.git@^0.1.0
 
 [Usage views and data access](bb/ai-spend/PLUGIN_OVERVIEW.md)
 
+### Claude Code
+
+```
+/plugin marketplace add fluencelabs/fluence-plugins
+/plugin install ai-spend@fluence
+```
+
+[Commands and data access](claude-ai-spend/README.md)
+
 ### VS Code and Cursor
 
-[Download Fluence Agent API Spend 0.3.1](https://github.com/fluencelabs/fluence-plugins/releases/download/ai-spend%2Fv0.1.6/fluence-spend-0.3.1.vsix) and choose **Extensions: Install from VSIX**.
+Search Extensions for Fluence in Cursor, or download it from [Open VSX](https://open-vsx.org/extension/fluencelabs/fluence-spend) and choose **Extensions: Install from VSIX**.
+
+### Orca
+
+```sh
+orca plugin install fluencelabs/orca-ai-spend
+```
 
 ## MCP prerequisite
 
@@ -59,6 +74,7 @@ Install **Fluence MCP** (`mcp-server-fluence`) from Zed Extensions (or `zed: ins
 - `.claude-plugin/` — Claude Code plugin and marketplace manifests
 - `.codex-plugin/` & `.agents/plugins/` — OpenAI Codex plugin and marketplace manifests
 - `.mcp.json` — Remote Streamable HTTP MCP entries for `fluence-cloud` and `fluence-inference`
+- `bb/ai-spend/` and `claude-ai-spend/` — AI Spend for BB and for Claude Code
 - `skills/` — `fluence-cloud` and `fluence-inference` operational skills
 - `mcp-registry/` — Schema-validated `server.json` manifests for `registry.modelcontextprotocol.io`
 - `zed/` — `mcp-server-fluence` Zed MCP context-server extension (`zed_extension_api` 0.7)

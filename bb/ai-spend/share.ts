@@ -1,14 +1,13 @@
-import { APIS, apiCode, FAMILIES, familyCode, PLANS, toolCode, TOOLS, type CodeEntry as Entry } from "./core/codes.mjs";
+import { APIS, FAMILIES, PLANS, TOOLS, type CodeEntry as Entry } from "./core/codes.mjs";
 import { formatShortDateUtc, formatTokens, formatUsd } from "./core/format.mjs";
+import {
+  DAY_MS, DEFAULT_THEME, GRID_CELLS, LEVELS, MAX_CENTS, MAX_TOKENS, SHARE_PERIODS, THEME_COLORS,
+  type CardTheme, type SharePeriod,
+} from "./core/share-code.mjs";
 
-/*
-  A shared card is one line of text: v2_<period>.<totals>.<subscriptions>.<apis>.<icons>.<day>.<grid>.<theme>.
-  Only numbers, colours and the codes of core/codes.mjs go in, so a private gateway, a path or a repository name
-  never reaches a public link. The site keeps the line under a short id and decodes it for the page and its image.
-*/
+/* Reads a shared card; core/share-code.mjs writes it and says what goes in. */
 
-export const SHARE_PERIODS = ["all", "30d", "7d", "today"] as const;
-export type SharePeriod = (typeof SHARE_PERIODS)[number];
+export { DEFAULT_THEME, encodeShare, GRID_CELLS, SHARE_PERIODS, THEME_COLORS, type CardTheme, type SharePeriod, type ShareReport } from "./core/share-code.mjs";
 
 export const PERIOD_LABELS: Record<SharePeriod, string> = {
   all: "All time",
@@ -17,36 +16,7 @@ export const PERIOD_LABELS: Record<SharePeriod, string> = {
   today: "Today",
 };
 
-export const GRID_CELLS = 364;
-const LEVELS = 5;
-const DAY_MS = 86_400_000;
-const MAX_TOKENS = 999_999_999_999_999;
-const MAX_CENTS = 99_999_999_999;
 const PAYLOAD_RE = /^v2_[a-z0-9._-]{10,1700}$/;
-
-export interface ShareReport {
-  periods: Record<SharePeriod, {
-    totalTokens: number;
-    inputTokens: number;
-    outputTokens: number;
-    cachePct: number;
-    subscriptionIcons: string[];
-    apiIcons: string[];
-    subscriptionRows: { id: string; tokens: number; planLabel: string }[];
-    meteredApiRows: { id: string; tokens: number; paidUsd: number; deltaUsd: number }[];
-    defaultDayIdx: number;
-  }>;
-  activityGrid: {
-    date: string;
-    totalTokens: number;
-    inputTokens: number;
-    outputTokens: number;
-    totalUsd: number;
-    activeTools: string[];
-    dominantFamily: string | null;
-    level: number;
-  }[];
-}
 
 /** What the card draws: the fields of the widget's own report that its body reads. */
 export interface CardPeriod {
@@ -93,34 +63,6 @@ export interface CardDay {
   level: number;
 }
 
-/** The colours the card has in its owner's BB, whatever theme that is. */
-export interface CardTheme {
-  dark: boolean;
-  surface: string;
-  text: string;
-  muted: string;
-  subtle: string;
-  border: string;
-  recessed: string;
-  positive: string;
-  warning: string;
-}
-
-export const THEME_COLORS = ["surface", "text", "muted", "subtle", "border", "recessed", "positive", "warning"] as const;
-
-/** BB's default light theme, for a link that names no theme. */
-export const DEFAULT_THEME: CardTheme = {
-  dark: false,
-  surface: "#ffffff",
-  text: "#333333",
-  muted: "#525252",
-  subtle: "#636363",
-  border: "#dfdfdf",
-  recessed: "#f3f3f3",
-  positive: "#417353",
-  warning: "#82543b",
-};
-
 export interface SharedCard {
   period: SharePeriod;
   theme: CardTheme;
@@ -132,43 +74,7 @@ export interface SharedCard {
   tools: string[];
 }
 
-function count(value: number, max: number): number {
-  return Number.isFinite(value) && value > 0 ? Math.min(max, Math.round(value)) : 0;
-}
-
-const b36 = (value: number, max = MAX_TOKENS) => count(value, max).toString(36);
-const cents = (usd: number) => b36(usd * 100, MAX_CENTS);
-const codes = (ids: string[]) => [...new Set(ids.map(toolCode))].join("") || "0";
-
-/** Rows with the same code become one row, in the order of the first. */
-function mergeRows<T extends { id: string }>(rows: T[], code: (id: string) => string, add: (into: T, row: T) => T): [string, T][] {
-  const merged = new Map<string, T>();
-  for (const row of rows) {
-    const key = code(row.id);
-    const prev = merged.get(key);
-    merged.set(key, prev ? add(prev, row) : row);
-  }
-  return [...merged];
-}
-
-/** Days as digits of one number, newest last, so the empty days at the start cost nothing. */
-function encodeGrid(grid: ShareReport["activityGrid"]): string {
-  if (grid.length !== GRID_CELLS || !grid.some((day) => day.level > 0)) return "0";
-  const used = [...new Set(grid.filter((day) => day.level > 0).map((day) => familyCode(day.dominantFamily)))].sort();
-  const radix = BigInt(1 + used.length * LEVELS);
-  let packed = BigInt(0);
-  for (const day of grid) {
-    const level = Math.max(0, Math.min(LEVELS, Math.round(day.level)));
-    const digit = level === 0 ? 0 : 1 + used.indexOf(familyCode(day.dominantFamily)) * LEVELS + (level - 1);
-    packed = packed * radix + BigInt(digit);
-  }
-  const lastDay = Math.round(Date.parse(`${grid[GRID_CELLS - 1].date}T00:00:00.000Z`) / DAY_MS);
-  return `${b36(lastDay)}-${used.join("")}-${packed.toString(36)}`;
-}
-
-function encodeTheme(theme: CardTheme): string {
-  return `${theme.dark ? "d" : "l"}${THEME_COLORS.map((name) => theme[name].slice(1).toLowerCase()).join("")}`;
-}
+class Malformed extends Error {}
 
 function decodeTheme(raw: string | undefined): CardTheme {
   if (raw === undefined) return DEFAULT_THEME;
@@ -176,34 +82,6 @@ function decodeTheme(raw: string | undefined): CardTheme {
   const colors = Object.fromEntries(THEME_COLORS.map((name, i) => [name, `#${raw.slice(1 + i * 6, 7 + i * 6)}`]));
   return { dark: raw[0] === "d", ...(colors as Omit<CardTheme, "dark">) };
 }
-
-export function encodeShare(report: ShareReport, key: SharePeriod, theme: CardTheme = DEFAULT_THEME): string {
-  const period = report.periods[key];
-  const subscriptions = mergeRows(period.subscriptionRows, toolCode, (a, b) => ({ ...a, tokens: a.tokens + b.tokens }))
-    .map(([code, row]) => `${code}-${b36(row.tokens)}-${Math.max(0, PLANS.indexOf(row.planLabel))}`);
-  const apis = mergeRows(period.meteredApiRows, apiCode, (a, b) => ({
-    ...a,
-    tokens: a.tokens + b.tokens,
-    paidUsd: a.paidUsd + b.paidUsd,
-    deltaUsd: a.deltaUsd + b.deltaUsd,
-  })).map(([code, row]) => `${code}-${b36(row.tokens)}-${cents(row.paidUsd)}-${cents(row.deltaUsd)}`);
-  const grid = encodeGrid(report.activityGrid);
-  const day = report.activityGrid[period.defaultDayIdx];
-  return [
-    `v2_${key}`,
-    [b36(period.totalTokens), b36(period.inputTokens), b36(period.outputTokens), b36(period.cachePct, 100)].join("-"),
-    subscriptions.join("_") || "0",
-    apis.join("_") || "0",
-    `${codes(period.subscriptionIcons)}-${codes(period.apiIcons)}`,
-    grid === "0" || !day
-      ? "0"
-      : [b36(period.defaultDayIdx), b36(day.totalTokens), b36(day.inputTokens), b36(day.outputTokens), cents(day.totalUsd), codes(day.activeTools)].join("-"),
-    grid,
-    encodeTheme(theme),
-  ].join(".");
-}
-
-class Malformed extends Error {}
 
 function num(raw: string | undefined, max = MAX_TOKENS): number {
   if (!raw || !/^[0-9a-z]{1,11}$/.test(raw)) throw new Malformed();

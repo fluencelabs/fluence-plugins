@@ -48,7 +48,8 @@ export function rankingRows(usage: Usage, since?: string): { from: string; to: s
 export function readSource(homeDir?: string): Source;
 export function writeSource(source: Source, homeDir?: string): void;
 export function machineLabel(client: string, platform?: string): string;
-export function startJoin(options: Transport & { client: "bb" | "cli" | "vscode"; report: SpendReport }): Promise<{ url: string; code: string; secret: string }>;
+export type Host = "bb" | "cli" | "vscode" | "orca" | "claude" | "pi" | "cmux" | "opencode";
+export function startJoin(options: Transport & { client: Host; report: SpendReport }): Promise<{ url: string; code: string; secret: string }>;
 export function claimJoin(options: Transport & { code: string; secret: string }): Promise<boolean>;
 export function syncRanking(options: Transport & { usage: Usage }): Promise<Place | null>;
 export function rankingState(options: Transport & { usage: Usage; report: SpendReport; force?: boolean }): Promise<RankingState>;
