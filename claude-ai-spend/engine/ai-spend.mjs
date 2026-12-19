@@ -1,5 +1,5 @@
 // packages/claude-ai-spend/src/helper.ts
-import { execFile as execFile2 } from "node:child_process";
+import { spawn } from "node:child_process";
 import { text as readAll } from "node:stream/consumers";
 
 // packages/bb-plugin-ai-spend/core/ranking.mjs
@@ -637,7 +637,7 @@ async function resolveFluenceApiKey(options = {}) {
     }
   }
   const homeDir = options.homeDir ?? os.homedir();
-  const configPath = options.opencodeConfigPath ?? path.join(homeDir, ".config", "opencode", "opencode.json");
+  const configPath = options.opencodeConfigPath ?? xdgFile(options, "XDG_CONFIG_HOME", ".config", "opencode", "opencode.json");
   const config = readOpenCodeSettings(configPath);
   for (const entry of [config?.providers?.fluence, config?.provider?.fluence]) {
     const url = openCodeBaseUrl(entry);
@@ -645,7 +645,7 @@ async function resolveFluenceApiKey(options = {}) {
     const key = [entry?.settings?.apiKey, entry?.options?.apiKey, entry?.apiKey].map(normalizeLiteralKey).find(Boolean);
     if (key) return { apiKey: key, source: "opencode" };
   }
-  const { auth, providers } = readPiSetup(piAgentDir(homeDir, piEnv(options)), options.baseUrl);
+  const { auth, providers } = readPiSetup(piAgentDir(homeDir, envOf(options)), options.baseUrl);
   if (piBaseUrls(providers.fluence).every((url) => isFluenceUrl(url, options.baseUrl))) {
     const key = normalizeLiteralKey(auth.fluence?.key) ?? normalizeLiteralKey(providers.fluence?.apiKey);
     if (key) return { apiKey: key, source: "pi" };
@@ -660,7 +660,12 @@ var isFluenceName = (providerId) => providerId === "fluence" || providerId === "
 var apiIdOf = (providerId) => isFluenceName(providerId) ? "other" : providerId;
 var openCodeBaseUrl = (entry) => entry?.options?.baseURL ?? entry?.options?.baseUrl ?? entry?.settings?.baseURL ?? entry?.settings?.baseUrl ?? entry?.baseURL ?? entry?.baseUrl;
 var piBaseUrls = (entry) => [entry?.baseUrl, ...Array.isArray(entry?.models) ? entry.models.map((model) => model?.baseUrl) : []].filter(Boolean);
-var piEnv = (options) => options.env ?? (options.homeDir === void 0 ? process.env : {});
+var envOf = (options) => options.env ?? (options.homeDir === void 0 ? process.env : {});
+function xdgFile(options, name, usual, ...file) {
+  const own = envOf(options)[name];
+  const moved = own && path.isAbsolute(own) ? path.join(own, ...file) : null;
+  return moved && existsSync(moved) ? moved : path.join(options.homeDir ?? os.homedir(), usual, ...file);
+}
 function piAgentDir(homeDir, env) {
   return piPath(env.PI_CODING_AGENT_DIR, homeDir) ?? path.join(homeDir, ".pi", "agent");
 }
@@ -741,6 +746,17 @@ function toEpochMs(raw) {
   }
   return 0;
 }
+async function fetchTwice(fetchImpl, url, init) {
+  try {
+    return await fetchImpl(url, init);
+  } catch (error) {
+    if (!(error instanceof TypeError) || init.signal?.aborted) throw error;
+    await new Promise((resolve) => {
+      setTimeout(resolve, 300);
+    });
+    return fetchImpl(url, init);
+  }
+}
 async function fetchModelCatalog(options = {}) {
   const baseUrl = String(options.baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
   const nowMs = options.nowMs ?? Date.now();
@@ -751,7 +767,7 @@ async function fetchModelCatalog(options = {}) {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   if (typeof fetchImpl !== "function") return cached?.models ?? [];
   try {
-    const res = await fetchImpl(`${baseUrl}/models?output_modalities=all`, {
+    const res = await fetchTwice(fetchImpl, `${baseUrl}/models?output_modalities=all`, {
       method: "GET",
       headers: { Accept: "application/json" }
     });
@@ -792,23 +808,29 @@ async function querySqliteJson(dbPath, sql, execImpl) {
   }
   return [];
 }
-function defaultClineStorageDirs(homeDir, platform) {
-  const roots = platform === "darwin" ? [
-    path.join(homeDir, "Library", "Application Support", "Code", "User", "globalStorage"),
-    path.join(homeDir, "Library", "Application Support", "Cursor", "User", "globalStorage")
-  ] : platform === "win32" ? [
-    path.join(homeDir, "AppData", "Roaming", "Code", "User", "globalStorage"),
-    path.join(homeDir, "AppData", "Roaming", "Cursor", "User", "globalStorage")
-  ] : [
-    path.join(homeDir, ".config", "Code", "User", "globalStorage"),
-    path.join(homeDir, ".config", "Cursor", "User", "globalStorage")
-  ];
+function defaultClineStorageDirs(homeDir, platform, env, editorDirs) {
+  const folders = (name, usual) => [usual, ...env[name] && path.isAbsolute(env[name]) ? [env[name]] : []];
+  const apps = platform === "darwin" ? [path.join(homeDir, "Library", "Application Support")] : platform === "win32" ? [env.APPDATA || path.join(homeDir, "AppData", "Roaming")] : folders("XDG_CONFIG_HOME", path.join(homeDir, ".config"));
+  const roots = apps.flatMap(
+    (dir) => ["Code", "Code - Insiders", "Cursor", "VSCodium"].map((app) => path.join(dir, app, "User", "globalStorage"))
+  );
+  if (platform !== "darwin" && platform !== "win32") {
+    roots.push(
+      ...[".vscode-server", ".vscode-server-insiders", ".cursor-server", ".openvscode-server"].map(
+        (dir) => path.join(homeDir, dir, "data", "User", "globalStorage")
+      ),
+      ...folders("XDG_DATA_HOME", path.join(homeDir, ".local", "share")).map((dir) => path.join(dir, "code-server", "User", "globalStorage"))
+    );
+  }
+  const once = new Map(
+    [...roots, ...editorDirs].map((dir) => [platform === "win32" ? path.resolve(dir).toLowerCase() : path.resolve(dir), path.normalize(dir)])
+  );
   const extensions = [
     { id: "saoudrizwan.claude-dev", tool: "Cline" },
     { id: "rooveterinaryinc.roo-cline", tool: "Roo Code" }
   ];
   const results = [];
-  for (const root of roots) {
+  for (const root of once.values()) {
     for (const ext of extensions) {
       results.push({ dir: path.join(root, ext.id, "tasks"), tool: ext.tool });
     }
@@ -822,7 +844,7 @@ function scanClineRooUsage(options = {}, fluenceActivity = []) {
   const catalog = options.catalog ?? [];
   const targets = options.clineStorageDirs ? options.clineStorageDirs.map(
     (item) => typeof item === "string" ? { dir: item, tool: item.toLowerCase().includes("roo") ? "Roo Code" : "Cline" } : { dir: item.dir, tool: item.tool || "Cline" }
-  ) : defaultClineStorageDirs(homeDir, platform);
+  ) : defaultClineStorageDirs(homeDir, platform, envOf(options), options.editorStorageDirs ?? []);
   const entries = [];
   for (const { dir, tool } of targets) {
     if (!dir || !existsSync(dir)) continue;
@@ -903,7 +925,7 @@ async function fetchFluenceData(options) {
   };
   const getJson = async (urlPath) => {
     try {
-      const res = await fetchImpl(`${baseUrl}${urlPath}`, { method: "GET", headers });
+      const res = await fetchTwice(fetchImpl, `${baseUrl}${urlPath}`, { method: "GET", headers });
       if (!res.ok) return { ok: false, status: res.status, data: null };
       const data = await res.json();
       return { ok: true, status: res.status, data };
@@ -1634,12 +1656,11 @@ async function scanGeminiCliUsage(homeDir, sinceMs) {
   return Array.from(messages.values());
 }
 async function scanOpenCodeCombinedUsage(options = {}) {
-  const homeDir = options.homeDir ?? os.homedir();
-  const dbPath = options.dbPath ?? path.join(homeDir, ".local", "share", "opencode", "opencode.db");
+  const dbPath = options.dbPath ?? xdgFile(options, "XDG_DATA_HOME", path.join(".local", "share"), "opencode", "opencode.db");
   if (!dbPath || !existsSync(dbPath)) {
     return { externalEntries: [], subscriptionEntries: [], fluenceActivity: [] };
   }
-  const configPath = options.opencodeConfigPath ?? path.join(homeDir, ".config", "opencode", "opencode.json");
+  const configPath = options.opencodeConfigPath ?? xdgFile(options, "XDG_CONFIG_HOME", ".config", "opencode", "opencode.json");
   const configMeta = inspectOpenCodeConfig(configPath, options.opencodeConfig, options.baseUrl);
   const sinceMs = Math.max(0, Math.floor(options.sinceMs ?? 0));
   const catalog = options.catalog ?? [];
@@ -2106,6 +2127,7 @@ async function collectUsage(options = {}) {
       opencodeConfigPath: options.opencodeConfigPath,
       opencodeConfig: options.opencodeConfig,
       baseUrl,
+      env: envOf(options),
       homeDir: options.homeDir,
       catalog,
       sinceMs,
@@ -2129,7 +2151,7 @@ async function collectUsage(options = {}) {
       homeDir: options.homeDir,
       sinceMs
     }),
-    scanPiUsage({ homeDir: resolvedHomeDir, env: piEnv(options), catalog, sinceMs, baseUrl })
+    scanPiUsage({ homeDir: resolvedHomeDir, env: envOf(options), catalog, sinceMs, baseUrl })
   ]);
   if (useDiskCache && (claudeScan.dirty || codexScan.dirty || piScan.dirty)) {
     saveDiskScanIndex(resolvedHomeDir);
@@ -2148,9 +2170,11 @@ async function collectUsage(options = {}) {
     ...piScan.fluenceActivity
   ];
   const clineEntries = scanClineRooUsage({
+    env: envOf(options),
     homeDir: options.homeDir,
     platform: options.platform,
     clineStorageDirs: options.clineStorageDirs,
+    editorStorageDirs: options.editorStorageDirs,
     catalog,
     sinceMs
   }, fluenceActivity);
@@ -2567,7 +2591,7 @@ var RankingError = class extends Error {
   }
 };
 async function call(route, { origin = RANKING_URL, fetchImpl = fetch, timeoutMs = 2e4, ...init }) {
-  const response = await fetchImpl(new URL(route, origin), {
+  const response = await fetchTwice(fetchImpl, new URL(route, origin), {
     ...init,
     headers: { "content-type": "application/json", ...init.headers },
     signal: AbortSignal.timeout(timeoutMs)
@@ -2632,7 +2656,11 @@ async function syncRanking({ usage, homeDir = os2.homedir(), origin, fetchImpl }
 async function leaveRanking({ homeDir = os2.homedir(), origin, fetchImpl } = {}) {
   const source = readSource(homeDir);
   if (!source.token) return false;
-  await call("/api/top/usage", { method: "DELETE", origin, fetchImpl, headers: { authorization: `Bearer ${source.token}` } });
+  try {
+    await call("/api/top/usage", { method: "DELETE", origin, fetchImpl, headers: { authorization: `Bearer ${source.token}` } });
+  } catch (error) {
+    if (!(error instanceof RankingError) || error.status !== 401) throw error;
+  }
   rmSync(sourceFile(homeDir), { force: true });
   return true;
 }
@@ -2745,6 +2773,27 @@ function postHref(target, link, text) {
 }
 
 // packages/claude-ai-spend/src/helper.ts
+var RETRY_MS = [400, 1200];
+var FETCH_TIMEOUT_MS = 2e4;
+var BROWSER_MS = 1500;
+var NO_CONNECTION = 2;
+var isOffline = false;
+var steadyFetch = async (url, init) => {
+  for (let tries = 0; ; tries++) {
+    try {
+      const response = await fetch(url, { ...init, signal: init?.signal ?? AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+      const body = await response.arrayBuffer();
+      isOffline = false;
+      return new Response(response.status === 204 ? null : body, { status: response.status, headers: response.headers });
+    } catch (error) {
+      if (isOffline || tries === RETRY_MS.length || init?.signal?.aborted) {
+        isOffline = true;
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, RETRY_MS[tries]));
+    }
+  }
+};
 var JOIN_POLL_MS = 3e3;
 var JOIN_EXPIRES_MS = 15 * 6e4;
 var DARK_THEME = {
@@ -2790,7 +2839,7 @@ function place(ranking) {
   if (ranking.state !== "joined") return ranking;
   return { state: "joined", review: ranking.review, rank: ranking.rank, url: ranking.url };
 }
-function snapshot(report, ranking, now) {
+function snapshot(report, ranking, now, isWithoutPrices = false) {
   return {
     day: localDayString(now),
     at: now.getTime(),
@@ -2798,7 +2847,8 @@ function snapshot(report, ranking, now) {
     periods: byPeriod((key) => period(report, key)),
     days: report.activityGrid.map((day) => ({ text: day.hoverText, family: day.dominantFamily, level: day.level })),
     tokens30d: report.periods["30d"].totalTokens,
-    isLocalOnly: report.accountUnavailable === true,
+    isLocalOnly: report.accountUnavailable === true || isWithoutPrices,
+    isOffline: isWithoutPrices,
     ranking,
     cards: {
       light: byPeriod((key) => encodeShare(report, key, DEFAULT_THEME)),
@@ -2809,25 +2859,38 @@ function snapshot(report, ranking, now) {
 async function openBrowser(url) {
   if (!url.startsWith("https://") || process.env.SSH_CONNECTION) return false;
   const [command, ...args] = process.platform === "darwin" ? ["open", url] : process.platform === "win32" ? ["rundll32", "url.dll,FileProtocolHandler", url] : ["xdg-open", url];
-  return new Promise((resolve) => execFile2(command, args, { timeout: 5e3 }, (error) => resolve(!error)));
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { detached: true, stdio: "ignore" });
+    const timer = setTimeout(() => resolve(true), BROWSER_MS);
+    const settle = (opened) => {
+      clearTimeout(timer);
+      resolve(opened);
+    };
+    child.on("error", () => settle(false));
+    child.on("exit", (code) => settle(code === 0));
+    child.unref();
+  });
 }
 function held(ranking) {
-  return ranking && ranking.state === "joined" === (readSource().token !== null) ? ranking : { state: "closed" };
+  if (readSource().token !== null) return ranking?.state === "joined" ? ranking : { state: "unavailable" };
+  return ranking?.state === "offer" ? ranking : { state: "closed" };
 }
 var COMMANDS = {
   async report({ force, acceptMissingAccount, ranking }, line) {
     const now = /* @__PURE__ */ new Date();
-    const usage = await collectUsage({ now, acceptMissingAccount });
+    const usage = await collectUsage({ now, acceptMissingAccount, fetchImpl: steadyFetch });
+    const isWithoutPrices = usage.catalog.length === 0;
+    if (isWithoutPrices && !acceptMissingAccount) throw new Error("No prices");
     const report = spendReport(usage);
-    const next = await rankingState({ usage, report, force }).then(place, () => held(ranking));
-    line(snapshot(report, next, now));
+    const next = await rankingState({ usage, report, force, fetchImpl: steadyFetch }).then((state) => state.state === "closed" ? held() : place(state), () => held(ranking));
+    line(snapshot(report, next, now, isWithoutPrices));
   },
   async join({ tokens30d = 0, days = [], open }, line) {
     const report = {
       periods: { "30d": { totalTokens: tokens30d } },
       activityGrid: days.map(({ family, level }) => ({ dominantFamily: family, level }))
     };
-    const { url, code, secret } = await startJoin({ client: "claude", report });
+    const { url, code, secret } = await startJoin({ client: "claude", report, fetchImpl: steadyFetch });
     line({ url, opened: open ? await openBrowser(url) : false });
     const until = Date.now() + JOIN_EXPIRES_MS;
     while (Date.now() < until) {
@@ -2842,11 +2905,11 @@ var COMMANDS = {
     line({ url, opened: await openBrowser(url) });
   },
   async leave(_input, line) {
-    line({ left: await leaveRanking() });
+    line({ left: await leaveRanking({ fetchImpl: steadyFetch }) });
   },
   async share({ card, target, open }, line) {
     const { token } = readSource();
-    const response = await fetch(new URL("/s/new", RANKING_URL), {
+    const response = await steadyFetch(new URL("/s/new", RANKING_URL), {
       method: "POST",
       // From a linked machine the card shows its owner's name and place.
       headers: { "content-type": "application/json", ...token ? { authorization: `Bearer ${token}` } : {} },
@@ -2870,7 +2933,7 @@ if (true) {
   await run(process.argv[2] ?? "", input ? JSON.parse(input) : {}, line).then(
     () => process.stdout.write("", () => process.exit(0)),
     (error) => process.stderr.write(`${error.name}: ${error.message}
-`, () => process.exit(1))
+`, () => process.exit(isOffline ? NO_CONNECTION : 1))
   );
 }
 export {

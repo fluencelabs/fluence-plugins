@@ -291,7 +291,9 @@ export function scanOpenCodeExternalUsage(options?: {
 export function scanClineRooUsage(options?: {
   homeDir?: string;
   platform?: string;
+  env?: Record<string, string | undefined>;
   clineStorageDirs?: Array<string | { dir: string; tool?: string }>;
+  editorStorageDirs?: string[];
   catalog?: Array<Record<string, unknown>>;
   sinceMs?: number;
 }): Array<Record<string, unknown>>;
@@ -308,6 +310,7 @@ export interface UsageOptions {
   opencodeConfigPath?: string;
   opencodeConfig?: Record<string, unknown> | null;
   clineStorageDirs?: Array<string | { dir: string; tool?: string }>;
+  editorStorageDirs?: string[];
   claudeProjectsDir?: string;
   claudeCredentialsPath?: string;
   codexSessionsDir?: string;
@@ -361,3 +364,4 @@ export function buildThreadReceipt(options: {
   fetchImpl?: FetchLike;
   execFileImpl?: ExecFileLike;
 }): Promise<ThreadReceipt>;
+export function fetchTwice(fetchImpl: typeof fetch, url: string | URL, init: RequestInit): Promise<Response>;

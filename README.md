@@ -34,7 +34,7 @@ Search Extensions for Fluence, or open it on the [VS Code Marketplace](https://m
 orca plugin install fluencelabs/orca-ai-spend
 ```
 
-Then run the `--approve` command it prints.
+On Linux the command is `orca-ide`. Then run the `--approve` command it prints.
 
 ### Pi
 

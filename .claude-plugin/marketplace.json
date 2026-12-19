@@ -33,7 +33,7 @@
       },
       "category": "productivity",
       "source": "./claude-ai-spend",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "homepage": "https://inference.fluence.cloud",
       "strict": true
     }

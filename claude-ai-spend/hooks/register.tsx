@@ -3,7 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { AiSpendData, AiSpendSnapshot, AiSpendUi } from '../types'
 import { card, PERIODS, plainText, type ShareTarget } from './card'
-import { ask, engine, NoNode } from './engine'
+import { ask, engine, isOffline, NoNode } from './engine'
 
 const PANE = 'ai-spend'
 const DATA: AiSpendData = { snapshot: null, problem: null }
@@ -19,6 +19,8 @@ const LEASE_MS = 60_000
 const OPEN_MS = 45_000
 const TURN_MS = 5 * 60_000
 
+const OFFLINE = 'No connection. Try again'
+
 type Lease = { until: number }
 
 const today = (now: number) => {
@@ -28,7 +30,11 @@ const today = (now: number) => {
 
 const isToday = async ($: EngineInterface, snapshot: AiSpendSnapshot) => snapshot.day === today(await $.clock.now())
 
-const show = ($: EngineInterface, snapshot: AiSpendSnapshot) => update($, data, () => ({ snapshot, problem: null }))
+async function show($: EngineInterface, snapshot: AiSpendSnapshot): Promise<void> {
+  await update($, data, () => ({ snapshot, problem: null }))
+  // Figures that came in show that joining can be tried afresh.
+  await update($, ui, held => (held.join === 'offline' || held.join === 'failed' ? { ...held, join: 'idle' as const } : held))
+}
 
 let running: Promise<void> | null = null
 
@@ -40,7 +46,7 @@ function refresh($: EngineInterface, maxAge: number, force = false): Promise<voi
   if (running && !force) return running
   const before = running ?? Promise.resolve()
   const next = before.then(() => load($, maxAge, force)).catch(async error => {
-    await update($, data, held => ({ ...held, problem: error instanceof NoNode ? 'node' as const : 'failed' as const }))
+    await update($, data, held => ({ ...held, problem: error instanceof NoNode ? 'node' as const : isOffline(error) ? 'offline' as const : 'failed' as const }))
     $.ui.log(`refresh: ${error instanceof Error ? error.message : 'failed'}`, { to: 'debug' })
   }).finally(() => {
     if (running === next) running = null
@@ -83,9 +89,13 @@ async function join($: EngineInterface, isLocal: boolean): Promise<string | null
   if (!snapshot) return null
   await update($, ui, held => ({ ...held, join: 'busy' as const, link: null }))
   const answers = engine($, 'join', { tokens30d: snapshot.tokens30d, days: snapshot.days.slice(-24), open: isLocal })
-  const started = await answers.next().catch(() => null)
+  let reason: 'offline' | 'failed' = 'failed'
+  const started = await answers.next().catch(error => {
+    if (isOffline(error)) reason = 'offline'
+    return null
+  })
   if (!started || started.done) {
-    await update($, ui, held => ({ ...held, join: 'failed' as const }))
+    await update($, ui, held => ({ ...held, join: reason }))
     return null
   }
   const { url } = started.value as { url: string }
@@ -101,6 +111,11 @@ async function join($: EngineInterface, isLocal: boolean): Promise<string | null
 
 async function leave($: EngineInterface): Promise<string> {
   const { left } = await ask<{ left: boolean }>($, 'leave')
+  // The place goes at once, from the figures other sessions take too; the refresh brings the one these tokens would take.
+  const gone = (held: AiSpendSnapshot): AiSpendSnapshot => ({ ...held, ranking: { state: 'closed' } })
+  const stored = (await $.store.get(SNAPSHOT)) as AiSpendSnapshot | undefined
+  if (stored) await $.store.set(SNAPSHOT, gone(stored))
+  await update($, data, held => (held.snapshot ? { ...held, snapshot: gone(held.snapshot) } : held))
   void refresh($, 0, true)
   return left ? 'This machine left the ranking and its totals are deleted.' : 'This machine is not in the ranking.'
 }
@@ -123,8 +138,8 @@ async function share($: EngineInterface, target: ShareTarget, from: { surface: '
     } else {
       await settle('idle', opened ? null : { label: 'Finish sharing', url }, 0)
     }
-  } catch {
-    await settle('failed', null, 4_000)
+  } catch (error) {
+    await settle(isOffline(error) ? 'offline' : 'failed', null, 4_000)
   }
 }
 
@@ -171,7 +186,7 @@ export const register: Register = on => {
 
   on('command.run', { command: 'ai-spend' }, async ($, e) => {
     const word = e.args.trim().toLowerCase()
-    if (word === 'leave') return { text: await leave($).catch(() => 'Could not leave the ranking'), isTextDisplayOnly: true }
+    if (word === 'leave') return { text: await leave($).catch(error => isOffline(error) ? OFFLINE : 'Could not leave the ranking'), isTextDisplayOnly: true }
 
     const period = PERIODS.find(([key]) => key === word)?.[0]
     if (word && !period && word !== 'join') return { text: '/ai-spend [all|30d|7d|today|join|leave]', isTextDisplayOnly: true }
@@ -182,7 +197,7 @@ export const register: Register = on => {
     if (word === 'join' || !isPlaced) await fresh
     if (word === 'join') {
       const url = await join($, isPlaced)
-      return { text: url ? `Finish joining: ${url}` : 'Could not start joining', isTextDisplayOnly: true }
+      return { text: url ? `Finish joining: ${url}` : (await read($, ui)).join === 'offline' ? OFFLINE : 'Could not start joining', isTextDisplayOnly: true }
     }
     const key = (await read($, ui)).period
     return isPlaced ? {} : { text: plainText(await read($, data), key), isTextDisplayOnly: true }
