@@ -184,7 +184,8 @@ export default async function plugin(bb: BbPluginApi) {
         void persistReportSnapshot(report);
         bb.rpc.experimental_invalidate(["spend-report"]);
         bb.realtime.publish(SPEND_UPDATED_CHANNEL, { reason });
-        void updateRanking(usage, report, reason === "joined");
+        // One at a time: totals sent later must not be replaced by a slower request with earlier ones.
+        rankingUpdate = rankingUpdate.then(() => updateRanking(usage, report, reason === "joined"));
       }
       return report;
     })();
@@ -199,19 +200,23 @@ export default async function plugin(bb: BbPluginApi) {
   // The ranking of AI builders. Nothing about this machine leaves it before its owner joins: until then the widget reads
   // public numbers only.
   let ranking: RankingDto = { state: "closed" };
+  /** Whether Fluence answered the latest refresh's question about the ranking. */
+  let rankingUpdate: Promise<boolean> = Promise.resolve(true);
   let joinTimer: ReturnType<typeof setTimeout> | null = null;
 
-  async function updateRanking(usage: Usage, report: SpendReportDto, force: boolean): Promise<void> {
+  async function updateRanking(usage: Usage, report: SpendReportDto, force: boolean): Promise<boolean> {
     try {
       const next = rankingSchema.parse(await rankingState({ usage, report, force }));
-      if (disposed) return;
+      if (disposed) return true;
       const changed = JSON.stringify(next) !== JSON.stringify(ranking);
       ranking = next;
-      if (!changed) return;
+      if (!changed) return true;
       bb.rpc.experimental_invalidate(["ranking"]);
       bb.realtime.publish(RANKING_UPDATED_CHANNEL, {});
+      return true;
     } catch {
       // Fluence is unreachable: the last place stays and the next refresh asks again.
+      return false;
     }
   }
 
@@ -420,7 +425,9 @@ export default async function plugin(bb: BbPluginApi) {
             }
             if (input.options.join) return { exitCode: 0, stdout: `Finish joining: ${(await joinRanking()).url}` };
             await loadSpendReport(true);
-            await new Promise((resolve) => setTimeout(resolve, 1500));
+            if (!(await rankingUpdate) && ranking.state === "closed") {
+              throw new PluginCliError("Fluence did not answer.", { code: "ranking_unavailable", hint: "Run the command again in a minute." });
+            }
             return { exitCode: 0, stdout: rankingText(ranking) };
           },
         }),
