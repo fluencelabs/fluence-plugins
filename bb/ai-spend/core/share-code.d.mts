@@ -35,4 +35,4 @@ export interface ShareReport {
   }[];
 }
 
-export declare function encodeShare(report: ShareReport, key: SharePeriod, theme?: CardTheme): string;
+export declare function encodeShare(report: ShareReport, key: SharePeriod, theme?: CardTheme, dayIdx?: number): string;
