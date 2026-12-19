@@ -26,12 +26,32 @@ bb plugin install 'git:https://github.com/fluencelabs/fluence-plugins.git@^0.1.0
 
 ### VS Code and Cursor
 
-Search Extensions for Fluence in Cursor, or download it from [Open VSX](https://open-vsx.org/extension/fluencelabs/fluence-spend) and choose **Extensions: Install from VSIX**.
+Search Extensions for Fluence, or open it on the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=CloudlessLabs.fluence-spend) or [Open VSX](https://open-vsx.org/extension/fluencelabs/fluence-spend).
 
 ### Orca
 
 ```sh
 orca plugin install fluencelabs/orca-ai-spend
+```
+
+Then run the `--approve` command it prints.
+
+### Pi
+
+```sh
+pi install npm:pi-ai-spend
+```
+
+### cmux
+
+```sh
+npx fluence-ai spend --cmux
+```
+
+### OpenCode
+
+```sh
+npx opencode-fluence spend --install
 ```
 
 ## MCP prerequisite
