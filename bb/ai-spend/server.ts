@@ -174,6 +174,8 @@ export default async function plugin(bb: BbPluginApi) {
         settingApiKey: apiKey ?? null,
         baseUrl: baseUrl || DEFAULT_BASE_URL,
         now: new Date(nowMs),
+        // Today's complete figures beat fresh ones without the account; figures that lack it anyway may be renewed.
+        acceptMissingAccount: !(cachedReport && isCurrentCalendar(cachedReport.report) && !cachedReport.report.accountUnavailable),
       });
       const report = spendReport(usage) as SpendReportDto;
       if (!disposed) {

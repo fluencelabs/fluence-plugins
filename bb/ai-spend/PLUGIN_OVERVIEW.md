@@ -20,7 +20,7 @@ Under the Fluence figure the widget shows your place, or the place your tokens w
 
 ## Data access
 
-The plugin reads supported local session files and databases for Claude Code, Codex, OpenCode, Antigravity, Gemini CLI, Grok, Cline and Roo Code. It stores a usage index on the device. It does not send prompts to Fluence or run inference. Daily totals leave the device only after you join the Top 100.
+The plugin reads supported local session files and databases for Claude Code, Codex, OpenCode, Antigravity, Gemini CLI, Grok, Pi, Cline and Roo Code. It stores a usage index on the device. It does not send prompts to Fluence or run inference. Daily totals leave the device only after you join the Top 100.
 
 When you pick a network or copy the link, the plugin saves the card’s figures and colors at Fluence under a short link. Anyone with the link can read them. Custom API names appear as “Other API”.
 

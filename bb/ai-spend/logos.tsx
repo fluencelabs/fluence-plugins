@@ -59,6 +59,7 @@ export const TOOL_LABELS: Record<string, string> = {
   cline: "Cline",
   "roo-code": "Roo Code",
   copilot: "Copilot",
+  pi: "Pi",
   justprosh: "JustProsh",
   openrouter: "OpenRouter",
   deepseek: "DeepSeek API",
@@ -119,6 +120,13 @@ export function ToolLogoSvg({ id, size = 15, colors = THEME }: { id: string; siz
       <svg width={size} height={size} viewBox="-72 -42 384 384" fill={colors.text} aria-hidden="true">
         <path d="M180 240H60V120H180V240Z" fillOpacity="0.45" />
         <path d="M180 60H60V240H180V60ZM240 300H0V0H240V300Z" />
+      </svg>
+    );
+  }
+  if (key === "pi") {
+    return (
+      <svg width={size} height={size} viewBox="-70 -70 700 700" fill={colors.text} aria-hidden="true">
+        <path d="M420 280H280V140H0V0H420V280ZM560 560H420V280H560V560ZM140 560H0V140H140V280H280V420H140V560Z" />
       </svg>
     );
   }

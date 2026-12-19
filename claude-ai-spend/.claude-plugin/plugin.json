@@ -1,0 +1,26 @@
+{
+  "name": "ai-spend",
+  "version": "0.1.0",
+  "description": "Tokens and dollars your coding agents used, in a pane beside the chat.",
+  "author": {
+    "name": "Fluence",
+    "url": "https://fluence.dev"
+  },
+  "homepage": "https://inference.fluence.cloud",
+  "repository": "https://github.com/fluencelabs/fluence-plugins",
+  "license": "MIT",
+  "keywords": [
+    "usage",
+    "tokens",
+    "cost",
+    "spend",
+    "coding-agents"
+  ],
+  "network": {
+    "hosts": [
+      "api.fluence.cloud",
+      "inference.fluence.cloud"
+    ]
+  },
+  "types": "./types/index.d.ts"
+}

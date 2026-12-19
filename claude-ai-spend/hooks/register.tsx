@@ -1,0 +1,233 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
+
+import type { AiSpendData, AiSpendSnapshot, AiSpendUi } from '../types'
+import { card, PERIODS, plainText, type ShareTarget } from './card'
+import { ask, engine, NoNode } from './engine'
+
+const PANE = 'ai-spend'
+const DATA: AiSpendData = { snapshot: null, problem: null }
+const UI: AiSpendUi = { period: '30d', share: 'idle', join: 'idle', link: null }
+const data = atom({ plugin: 'ai-spend', key: 'data' } as const, DATA, { shape: 'data-1' })
+const ui = atom({ plugin: 'ai-spend', key: 'ui' } as const, UI, { shape: 'ui-1' })
+
+/** The last figures, shared by every session and kept for the next one. */
+const SNAPSHOT = 'snapshot-1'
+const LEASE = 'reading'
+const LEASE_MS = 60_000
+/** How old figures may be when the pane opens, and when a turn ends. */
+const OPEN_MS = 45_000
+const TURN_MS = 5 * 60_000
+
+type Lease = { until: number }
+
+const today = (now: number) => {
+  const day = new Date(now)
+  return [day.getFullYear(), day.getMonth() + 1, day.getDate()].map(part => String(part).padStart(2, '0')).join('-')
+}
+
+const isToday = async ($: EngineInterface, snapshot: AiSpendSnapshot) => snapshot.day === today(await $.clock.now())
+
+const show = ($: EngineInterface, snapshot: AiSpendSnapshot) => update($, data, () => ({ snapshot, problem: null }))
+
+let running: Promise<void> | null = null
+
+/**
+ * Brings the figures up to date unless they are younger than `maxAge`. One session reads the logs at a time; the others
+ * take what it leaves in the store.
+ */
+function refresh($: EngineInterface, maxAge: number, force = false): Promise<void> {
+  if (running && !force) return running
+  const before = running ?? Promise.resolve()
+  const next = before.then(() => load($, maxAge, force)).catch(async error => {
+    await update($, data, held => ({ ...held, problem: error instanceof NoNode ? 'node' as const : 'failed' as const }))
+    $.ui.log(`refresh: ${error instanceof Error ? error.message : 'failed'}`, { to: 'debug' })
+  }).finally(() => {
+    if (running === next) running = null
+  })
+  running = next
+  return next
+}
+
+async function load($: EngineInterface, maxAge: number, force: boolean): Promise<void> {
+  const asked = await $.clock.now()
+  for (;;) {
+    const now = await $.clock.now()
+    const stored = (await $.store.get(SNAPSHOT)) as AiSpendSnapshot | undefined
+    const last = stored?.day === today(now) ? stored : undefined
+    if (last) {
+      await show($, last)
+      if (force ? last.at > asked : now - last.at < maxAge) return
+    }
+    const lease = await $.store.get(LEASE, { isVersioned: true })
+    const isFree = ((lease.value as Lease | undefined)?.until ?? 0) < now
+    if (isFree && (await $.store.set(LEASE, { until: now + LEASE_MS }, { ifVersion: lease.version })).isSet) {
+      const renew = $.clock.every(LEASE_MS / 3, async () => $.store.set(LEASE, { until: (await $.clock.now()) + LEASE_MS }))
+      try {
+        const snapshot = await ask<AiSpendSnapshot>($, 'report', { force, acceptMissingAccount: !last || last.isLocalOnly, ranking: stored?.ranking })
+        await $.store.set(SNAPSHOT, snapshot)
+        await show($, snapshot)
+        return
+      } finally {
+        renew.cancel()
+        await $.store.delete(LEASE)
+      }
+    }
+    await $.clock.sleep(2_000)
+  }
+}
+
+/** Starts joining; the person finishes in the browser, and the pane shows the place once they have. */
+async function join($: EngineInterface, isLocal: boolean): Promise<string | null> {
+  const { snapshot } = await read($, data)
+  if (!snapshot) return null
+  await update($, ui, held => ({ ...held, join: 'busy' as const, link: null }))
+  const answers = engine($, 'join', { tokens30d: snapshot.tokens30d, days: snapshot.days.slice(-24), open: isLocal })
+  const started = await answers.next().catch(() => null)
+  if (!started || started.done) {
+    await update($, ui, held => ({ ...held, join: 'failed' as const }))
+    return null
+  }
+  const { url } = started.value as { url: string }
+  await update($, ui, held => ({ ...held, join: 'idle' as const, link: { label: 'Finish joining', url } }))
+  void (async () => {
+    const { value } = await answers.next()
+    const { linked } = (value ?? {}) as { linked?: boolean }
+    await update($, ui, held => (held.link?.url === url ? { ...held, link: null } : held))
+    if (linked) await refresh($, 0, true)
+  })().catch(() => {})
+  return url
+}
+
+async function leave($: EngineInterface): Promise<string> {
+  const { left } = await ask<{ left: boolean }>($, 'leave')
+  void refresh($, 0, true)
+  return left ? 'This machine left the ranking and its totals are deleted.' : 'This machine is not in the ranking.'
+}
+
+async function share($: EngineInterface, target: ShareTarget, from: { surface: 'terminal' | 'desktop' | 'mobile' | 'vscode' }): Promise<void> {
+  const [{ snapshot }, { period }] = [await read($, data), await read($, ui)]
+  if (!snapshot) return
+  await update($, ui, held => ({ ...held, share: 'busy' as const, link: null }))
+  const settle = async (share: AiSpendUi['share'], link: AiSpendUi['link'], ms: number) => {
+    await update($, ui, held => ({ ...held, share, link }))
+    if (share !== 'idle') $.clock.after(ms, () => update($, ui, held => (held.share === share ? { ...held, share: 'idle' as const } : held)))
+  }
+  try {
+    const { url, opened } = await ask<{ url: string; opened: boolean }>($, 'share', {
+      card: snapshot.cards[(await isDark($)) ? 'dark' : 'light'][period], target, open: from.surface !== 'mobile',
+    })
+    if (target === 'copy') {
+      const { isCopied } = await $.ui.copy({ text: url, surface: from.surface })
+      await settle(isCopied ? 'copied' : 'idle', isCopied ? null : { label: url, url }, 1_300)
+    } else {
+      await settle('idle', opened ? null : { label: 'Finish sharing', url }, 0)
+    }
+  } catch {
+    await settle('failed', null, 4_000)
+  }
+}
+
+/** Opens a page in the browser of this machine, or leaves its address in the pane. */
+async function open($: EngineInterface, label: string, url: string): Promise<void> {
+  const { opened } = await ask<{ opened: boolean }>($, 'open', { url }).catch(() => ({ opened: false }))
+  await update($, ui, held => ({ ...held, link: opened ? null : { label, url } }))
+}
+
+async function isDark($: EngineInterface): Promise<boolean> {
+  const theme = (await $.config.list()).find(row => row.key === 'theme')?.value
+  return !String(theme ?? '').includes('light')
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    await $.command.register({
+      name: 'ai-spend',
+      description: 'Tokens and dollars your coding agents used',
+      argumentHint: '[all|30d|7d|today|join|leave]',
+      immediate: true,
+    })
+    const started = await next(e)
+    if (e.isInteractive) {
+      void refresh($, TURN_MS)
+      let day = today(await $.clock.now())
+      // At midnight the figures become yesterday's: drop them from the status line and read again.
+      $.clock.every(60_000, async () => {
+        const now = today(await $.clock.now())
+        if (now === day) return
+        day = now
+        $.ui.invalidate('ui.render')
+        await refresh($, TURN_MS)
+      })
+    }
+    return started
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const done = await next(e)
+    if ((await $.session.surfaces()).length > 0) void refresh($, TURN_MS)
+    return done
+  })
+
+  on('command.run', { command: 'ai-spend' }, async ($, e) => {
+    const word = e.args.trim().toLowerCase()
+    if (word === 'leave') return { text: await leave($).catch(() => 'Could not leave the ranking'), isTextDisplayOnly: true }
+
+    const period = PERIODS.find(([key]) => key === word)?.[0]
+    if (word && !period && word !== 'join') return { text: '/ai-spend [all|30d|7d|today|join|leave]', isTextDisplayOnly: true }
+    if (period) await update($, ui, held => ({ ...held, period }))
+
+    const { isPlaced } = await $.ui.open({ id: PANE, title: 'AI Spend', focus: true, closeOnEscape: true, rows: 34, columns: 72 })
+    const fresh = refresh($, OPEN_MS)
+    if (word === 'join' || !isPlaced) await fresh
+    if (word === 'join') {
+      const url = await join($, isPlaced)
+      return { text: url ? `Finish joining: ${url}` : 'Could not start joining', isTextDisplayOnly: true }
+    }
+    const key = (await read($, ui)).period
+    return isPlaced ? {} : { text: plainText(await read($, data), key), isTextDisplayOnly: true }
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const held = await read($, data)
+    return card(
+      {
+        surface: e.surface,
+        table: $.ui.resolve(e),
+        columns: e.props.bodyColumns,
+        isDark: await isDark($),
+        isWidget: e.props.placement === 'widget',
+        isToday: held.snapshot !== null && await isToday($, held.snapshot),
+      },
+      held,
+      await read($, ui),
+      {
+        pick: period => update($, ui, held => ({ ...held, period })),
+        share: (target, from) => share($, target, from),
+        join: from => join($, from.surface !== 'mobile'),
+        retry: async () => {
+          await update($, data, held => ({ ...held, problem: null }))
+          await refresh($, 0, true)
+        },
+        open: (label, url) => open($, label, url),
+      },
+    )
+  })
+
+  // Today's figure takes the status line only where nothing else does: a line of the person's own, such as the one
+  // Fluence's launchers install, has that figure already.
+  on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
+    if (e.surface !== 'terminal' || e.props.text !== null || (await $.settings.read({ key: 'statusLine' })) !== undefined) return next(e)
+    const { snapshot } = await read($, data)
+    if (!snapshot || !(await isToday($, snapshot))) return next(e)
+    const { Box, Text } = $.ui.resolve(e)
+    const { totalTokensLabel, apiSpendLabel } = snapshot.periods.today
+    return (
+      <Box flexDirection="column">
+        {await next(e)}
+        <Text dimColor>AI Spend today · {totalTokensLabel} tokens · {apiSpendLabel} API</Text>
+      </Box>
+    )
+  })
+}
+

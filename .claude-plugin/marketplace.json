@@ -23,6 +23,19 @@
       "version": "0.1.0",
       "homepage": "https://fluence.dev/docs/build_with_ai/mcp",
       "strict": true
+    },
+    {
+      "name": "ai-spend",
+      "description": "Tokens and dollars your coding agents used, in a pane beside the chat.",
+      "author": {
+        "name": "Fluence Labs",
+        "url": "https://fluence.network"
+      },
+      "category": "productivity",
+      "source": "./claude-ai-spend",
+      "version": "0.1.0",
+      "homepage": "https://inference.fluence.cloud",
+      "strict": true
     }
   ]
 }
