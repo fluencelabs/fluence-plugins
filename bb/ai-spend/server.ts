@@ -7,13 +7,16 @@ import {
 import { z } from "zod";
 import { isCurrentCalendar } from "./calendar.js";
 import {
+  DEFAULT_WIDGET_PLACEMENTS,
   rankingSchema,
   rpcContract,
   spendReportSchema,
+  widgetPlacementsSchema,
   type PeriodKeyDto,
   type RankingDto,
   type SpendReportDto,
   type ThreadReceiptDto,
+  type WidgetPlacementsDto,
 } from "./contract.js";
 import { claimJoin, leaveRanking, pendingJoin, rankingState, RANKING_URL, readSource, startJoin } from "./core/ranking.mjs";
 import {
@@ -31,9 +34,11 @@ export { rpcContract };
 const REPORT_CACHE_TTL_MS = 45_000;
 const RECEIPT_CACHE_TTL_MS = 10_000;
 const KV_REPORT_KEY = "last-spend-report:v7";
+const KV_WIDGET_PLACEMENTS_KEY = "widget-placements:v1";
 const SPEND_UPDATED_CHANNEL = "spend-updated";
 const THREAD_SPEND_UPDATED_CHANNEL = "thread-spend-updated";
 const RANKING_UPDATED_CHANNEL = "ranking-updated";
+const WIDGETS_UPDATED_CHANNEL = "widgets-updated";
 /** A linked machine sends its totals at least this often, even with no thread running. */
 const RANKING_EVERY_MS = 60 * 60_000;
 const JOIN_POLL_MS = 3_000;
@@ -98,17 +103,18 @@ function formatThreadReceiptText(receipt: ThreadReceiptDto): string {
   if (!receipt.hasData) {
     return `No paid API spend recorded for thread ${receipt.threadId}.`;
   }
+  const providerName = receipt.providerLabel || (receipt.isFluence ? "Fluence" : "External API");
+  const rates = receipt.rates;
   const lines = [
     `Thread usage (${receipt.threadId}): ${receipt.paidLabel} · ${receipt.tokensLabel} tok`,
-    `In:     ${receipt.inputTokensLabel}`,
-    `Out:    ${receipt.outputTokensLabel}`,
-    `Cached: ${receipt.cachedLabel}`,
-    `Model:  ${receipt.model}`,
+    `Provider: ${providerName}`,
+    `Model:    ${receipt.model}`,
+    `Input:    ${receipt.uncachedInputTokensLabel}${rates ? ` (${rates.inputLabel}/1M)` : ""}`,
+    `Output:   ${receipt.outputTokensLabel}${rates ? ` (${rates.outputLabel}/1M)` : ""}`,
+    `Cached:   ${receipt.cachedTokensLabel} · ${receipt.cachedLabel}${rates ? ` (${rates.cacheReadLabel}/1M)` : ""}`,
   ];
-  if (receipt.savedUsd > 0) {
-    lines.push(`Saved:  ${receipt.savedDeltaLabel} (${receipt.pctLabel}) via Fluence`);
-  } else if (receipt.canSaveUsd > 0) {
-    lines.push(`Can save: ${receipt.canSaveLabel} (${receipt.canSavePctLabel}) via Fluence`);
+  if (!receipt.isFluence && receipt.canSaveUsd > 0) {
+    lines.push(`Can save: ${receipt.canSaveLabel}${receipt.canSavePctLabel ? ` (${receipt.canSavePctLabel})` : ""} via Fluence`);
   }
   return lines.join("\n");
 }
@@ -136,6 +142,7 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   let cachedReport: { at: number; report: SpendReportDto } | null = null;
+  let widgetPlacements: WidgetPlacementsDto = { ...DEFAULT_WIDGET_PLACEMENTS };
   let reportDirty = false;
   let refreshInFlight: Promise<SpendReportDto> | null = null;
   const receiptCache = new Map<string, { at: number; receipt: ThreadReceiptDto }>();
@@ -150,10 +157,28 @@ export default async function plugin(bb: BbPluginApi) {
     }
   }
 
+  async function persistWidgetPlacements(next: WidgetPlacementsDto): Promise<void> {
+    if (disposed || !bb.storage?.kv) return;
+    try {
+      await bb.storage.kv.set(KV_WIDGET_PLACEMENTS_KEY, next);
+    } catch {
+      // Non-fatal: in-memory placement state remains active.
+    }
+  }
+
   async function hydrateFromKv(): Promise<void> {
     if (disposed || !bb.storage?.kv) return;
     try {
-      const stored = await bb.storage.kv.get<unknown>(KV_REPORT_KEY);
+      const [stored, storedWidgets] = await Promise.all([
+        bb.storage.kv.get<unknown>(KV_REPORT_KEY).catch(() => null),
+        bb.storage.kv.get<unknown>(KV_WIDGET_PLACEMENTS_KEY).catch(() => null),
+      ]);
+      if (storedWidgets) {
+        const parsedWidgets = widgetPlacementsSchema.safeParse(storedWidgets);
+        if (parsedWidgets.success && !disposed) {
+          widgetPlacements = parsedWidgets.data;
+        }
+      }
       if (!stored) return;
       const parsed = spendReportSchema.safeParse(stored);
       if (parsed.success && !disposed && !cachedReport) {
@@ -348,6 +373,19 @@ export default async function plugin(bb: BbPluginApi) {
   bb.rpc.register(rpcContract, {
     getSpendReport: async () => loadSpendReport(false),
     getThreadReceipt: async ({ threadId }) => loadThreadReceipt(threadId, false),
+    getWidgetPlacements: async () => widgetPlacements,
+    setWidgetPlacements: async (patch) => {
+      const next: WidgetPlacementsDto = {
+        threadHeader: patch.threadHeader ?? widgetPlacements.threadHeader,
+        threadInfo: patch.threadInfo ?? widgetPlacements.threadInfo,
+        homepage: patch.homepage ?? widgetPlacements.homepage,
+      };
+      widgetPlacements = next;
+      await persistWidgetPlacements(next);
+      bb.rpc.experimental_invalidate(["widget-placements"]);
+      bb.realtime.publish(WIDGETS_UPDATED_CHANNEL, next);
+      return next;
+    },
     getRanking: async () => ranking,
     joinRanking,
     createShareLink: async ({ payload }) => {

@@ -8,7 +8,7 @@ The home widget has compact, activity and full views. Compare today, seven days,
 
 Saved shows the difference between Fluence charges and reference prices. Can save estimates how much less the same metered calls would cost through Fluence. Subscription tokens stay out of the savings estimate. Estimates depend on available usage records and model pricing.
 
-The thread header shows a receipt when the client provides enough metered usage data.
+The thread header or thread info panel shows a receipt when the client provides enough metered usage data. Settings → AI Spend → Widgets selects which widgets appear (thread header, thread info panel, home page).
 
 ## Share
 
