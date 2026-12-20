@@ -173,10 +173,21 @@ export interface SpendReport {
   unreadLogs?: number;
 }
 
+export interface ThreadReceiptRates {
+  inputUsdPerM: number;
+  outputUsdPerM: number;
+  cacheReadUsdPerM: number;
+  inputLabel: string;
+  outputLabel: string;
+  cacheReadLabel: string;
+}
+
 export interface ThreadReceipt {
   hasData: boolean;
   threadId: string;
   isFluence: boolean;
+  providerId: string;
+  providerLabel: string;
   paidUsd: number;
   retailUsd: number;
   savedUsd: number;
@@ -191,16 +202,20 @@ export interface ThreadReceipt {
   pctLabel: string;
   canSavePctLabel: string;
   model: string;
+  modelVendor: string;
   tokens: number;
   tokensLabel: string;
   inputTokens: number;
   inputTokensLabel: string;
+  uncachedInputTokens: number;
+  uncachedInputTokensLabel: string;
   outputTokens: number;
   outputTokensLabel: string;
   cachedTokens: number;
   cachedTokensLabel: string;
   cachedPct: number;
   cachedLabel: string;
+  rates: ThreadReceiptRates | null;
 }
 
 export interface PeriodBound {
@@ -215,7 +230,12 @@ export function clearCatalogCache(): void;
 export function clearFileScanCache(): void;
 export function formatUsd(value: number): string;
 export function formatBalanceUsd(value: number): string;
+export function formatRatePerM(value: number): string;
 export function formatReceiptUsd(value: number): string;
+export function resolveModelVendor(
+  modelSlug?: string | null,
+  catalogModel?: Record<string, unknown> | null,
+): string;
 export function formatTokens(count: number): string;
 export function formatTokensLabel(count: number): string;
 export function localDayString(input: Date | number | string): string;
