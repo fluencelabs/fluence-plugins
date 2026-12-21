@@ -440,6 +440,12 @@ function formatBalanceUsd(value) {
   if (n >= 1e3) return `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   return `$${n.toFixed(2)}`;
 }
+var RATE_USD_FORMAT = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 4
+});
 function formatTokensLabel(count2) {
   return `${formatTokens(count2)} tok`;
 }
@@ -521,8 +527,8 @@ function normalizeRates(rates) {
   const input = parseRate(rates.input ?? rates.prompt, NaN);
   const output = parseRate(rates.output ?? rates.completion, NaN);
   if (!Number.isFinite(input) || !Number.isFinite(output)) return null;
-  const cacheRead = parseRate(rates.cache_read ?? rates.cached_input ?? rates.input_cache_read, input);
-  const cacheWrite = parseRate(rates.cache_write ?? rates.input_cache_write, input);
+  const cacheRead = parseRate(rates.cache_read ?? rates.cacheRead ?? rates.cached_input ?? rates.input_cache_read, input);
+  const cacheWrite = parseRate(rates.cache_write ?? rates.cacheWrite ?? rates.input_cache_write, input);
   return { input, output, cacheRead, cacheWrite };
 }
 function stripModelReasoningSuffix(raw) {

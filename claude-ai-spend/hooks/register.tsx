@@ -13,6 +13,7 @@ const ui = atom({ plugin: 'ai-spend', key: 'ui' } as const, UI, { shape: 'ui-1' 
 
 /** The last figures, shared by every session and kept for the next one. */
 const SNAPSHOT = 'snapshot-1'
+const WIDGETS = 'widgets-1'
 const LEASE = 'reading'
 /** A join the person has yet to finish in the browser; its link lives this long. */
 const JOINING = 'joining'
@@ -25,6 +26,16 @@ const TURN_MS = 5 * 60_000
 const OFFLINE = 'No connection. Try again'
 
 type Lease = { until: number }
+type Widgets = { statusLine?: boolean }
+
+async function statusLineEnabled($: EngineInterface): Promise<boolean> {
+  return ((await $.store.get(WIDGETS)) as Widgets | undefined)?.statusLine !== false
+}
+
+async function setStatusLine($: EngineInterface, enabled: boolean): Promise<void> {
+  await $.store.set(WIDGETS, { statusLine: enabled })
+  $.ui.invalidate('ui.render')
+}
 
 const today = (now: number) => {
   const day = new Date(now)
@@ -180,7 +191,7 @@ export const register: Register = on => {
     await $.command.register({
       name: 'ai-spend',
       description: 'Tokens and dollars your coding agents used',
-      argumentHint: '[all|30d|7d|today|join|leave]',
+      argumentHint: '[all|30d|7d|today|statusline|join|leave]',
       immediate: true,
     })
     const started = await next(e)
@@ -207,11 +218,18 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'ai-spend' }, async ($, e) => {
-    const word = e.args.trim().toLowerCase()
+    const trimmed = e.args.trim().toLowerCase()
+    const [word = '', arg = ''] = trimmed.split(/\s+/)
+    if (word === 'statusline') {
+      if (arg && arg !== 'on' && arg !== 'off') return { text: '/ai-spend statusline [on|off]', isTextDisplayOnly: true }
+      const next = arg === 'on' ? true : arg === 'off' ? false : !(await statusLineEnabled($))
+      await setStatusLine($, next)
+      return { text: next ? 'AI Spend status line shown' : 'AI Spend status line hidden', isTextDisplayOnly: true }
+    }
     if (word === 'leave') return { text: await leave($).catch(error => isOffline(error) ? OFFLINE : 'Could not leave the ranking'), isTextDisplayOnly: true }
 
     const period = PERIODS.find(([key]) => key === word)?.[0]
-    if (word && !period && word !== 'join') return { text: '/ai-spend [all|30d|7d|today|join|leave]', isTextDisplayOnly: true }
+    if (word && !period && word !== 'join') return { text: '/ai-spend [all|30d|7d|today|statusline|join|leave]', isTextDisplayOnly: true }
     if (period) await update($, ui, held => ({ ...held, period }))
 
     const { isPlaced } = await $.ui.open({ id: PANE, title: 'AI Spend', focus: true, closeOnEscape: true, rows: 34, columns: 72 })
@@ -227,6 +245,7 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const held = await read($, data)
+    const showLine = await statusLineEnabled($)
     return card(
       {
         surface: e.surface,
@@ -235,6 +254,7 @@ export const register: Register = on => {
         isDark: await isDark($),
         isWidget: e.props.placement === 'widget',
         isToday: held.snapshot !== null && await isToday($, held.snapshot),
+        statusLine: showLine,
       },
       held,
       await read($, ui),
@@ -247,6 +267,7 @@ export const register: Register = on => {
           await refresh($, 0, true)
         },
         open: (label, url) => open($, label, url),
+        toggleStatusLine: () => setStatusLine($, !showLine),
       },
     )
   })
@@ -254,15 +275,20 @@ export const register: Register = on => {
   // Today's figure takes the status line only where nothing else does: a line of the person's own, such as the one
   // Fluence's launchers install, has that figure already.
   on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
-    if (e.surface !== 'terminal' || e.props.text !== null || (await $.settings.read({ key: 'statusLine' })) !== undefined) return next(e)
+    if (e.surface !== 'terminal' || e.props.text !== null || !(await statusLineEnabled($)) || (await $.settings.read({ key: 'statusLine' })) !== undefined) return next(e)
     const { snapshot } = await read($, data)
     if (!snapshot || !(await isToday($, snapshot))) return next(e)
     const { Box, Text } = $.ui.resolve(e)
-    const { totalTokensLabel, apiSpendLabel } = snapshot.periods.today
+    const todayPeriod = snapshot.periods.today
+    const { totalTokensLabel, apiSpendLabel } = todayPeriod
+    const isFluence = !snapshot.isLocalOnly && Boolean(todayPeriod.savedOnFluenceLabel) && !(todayPeriod.canSaveUsd > 0)
+    const lineText = isFluence
+      ? `ϕ ${apiSpendLabel} · ${totalTokensLabel} tokens today`
+      : `AI Spend today · ${totalTokensLabel} tokens · ${apiSpendLabel} API`
     return (
       <Box flexDirection="column">
         {await next(e)}
-        <Text dimColor>AI Spend today · {totalTokensLabel} tokens · {apiSpendLabel} API</Text>
+        <Text dimColor>{lineText}</Text>
       </Box>
     )
   })
