@@ -363,3 +363,37 @@ test('a join that ended, or is over, is left alone', async ($, on) => {
   await clock.settle()
   expect(seen.commands).toEqual(['report', 'join', 'report'])
 })
+
+test('toggles the terminal status line widget and shows ϕ before cost when connected on Fluence', async ($, on) => {
+  const connected = snapshot(NOW, {
+    isLocalOnly: false,
+    periods: {
+      ...snapshot(NOW).periods,
+      today: {
+        ...snapshot(NOW).periods.today,
+        canSaveUsd: 0,
+        canSaveLabel: '$0.00',
+        canSavePctLabel: '',
+        savedOnFluenceLabel: '$3.80',
+        savedLabel: '$3.80',
+      },
+    },
+  })
+  const { clock } = world(on, { answer: connected })
+  await $.session.start(start)
+  await clock.settle()
+
+  const line = await $.ui.mount({ ...STATUS, props: { text: null, maxRows: 3, isManaged: false } as never })
+  expect((await line.find({ type: 'Text' }))?.text).toBe('ϕ $4.20 · 120M tokens today')
+  await line.unmount()
+
+  expect((await $.command.run({ ...run, args: 'statusline off' })).text).toBe('AI Spend status line hidden')
+  const hidden = await $.ui.mount({ ...STATUS, props: { text: null, maxRows: 3, isManaged: false } as never })
+  expect(await hidden.find({ type: 'Text' })).toBeUndefined()
+  await hidden.unmount()
+
+  expect((await $.command.run({ ...run, args: 'statusline on' })).text).toBe('AI Spend status line shown')
+  const restored = await $.ui.mount({ ...STATUS, props: { text: null, maxRows: 3, isManaged: false } as never })
+  expect((await restored.find({ type: 'Text' }))?.text).toBe('ϕ $4.20 · 120M tokens today')
+  await restored.unmount()
+})

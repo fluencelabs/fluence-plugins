@@ -27,6 +27,7 @@ export type Acts = {
   join: (from: UiPressArgument) => Promise<unknown>
   retry: () => Promise<unknown>
   open: (label: string, url: string) => Promise<unknown>
+  toggleStatusLine?: () => Promise<unknown>
 }
 
 type Site = {
@@ -36,6 +37,7 @@ type Site = {
   isDark: boolean
   isWidget: boolean
   isToday: boolean
+  statusLine?: boolean
 }
 
 type Drawn = Site & { hasNotice: boolean }
@@ -209,6 +211,14 @@ function head(site: Site, ui: AiSpendUi, acts: Acts): RenderElement {
         ))}
       </Box>
       <Box columnGap={2}>
+        {site.surface === 'terminal' && acts.toggleStatusLine ? (
+          <Button
+            key="toggle-statusline"
+            plain
+            label={site.statusLine !== false ? 'Status line: on' : 'Status line: off'}
+            onPress={() => acts.toggleStatusLine!()}
+          />
+        ) : null}
         <Text dimColor>Share</Text>
         {ui.share === 'busy' ? <Text dimColor>…</Text> : TARGETS.map(([target, label]) => (
           <Button key={`share-${target}`} plain label={target === 'copy' && ui.share === 'copied' ? 'Copied' : label} onPress={from => acts.share(target, from)} />
@@ -240,11 +250,18 @@ export function card(site: Site, data: AiSpendData, ui: AiSpendUi, acts: Acts): 
   if (!snapshot) return state ?? <Text dimColor>Syncing usage…</Text>
   const period = snapshot.periods[ui.period]
   if (site.isWidget) {
+    const isFluence = !snapshot.isLocalOnly && Boolean(period.savedOnFluenceLabel) && !(period.canSaveUsd > 0)
     return (
       <Box flexDirection="column">
         {state}
-        <Text><Text weight="bold">{period.totalTokensLabel}</Text> tokens</Text>
-        <Text><Text weight="bold">{period.apiSpendLabel}</Text> API spend</Text>
+        {isFluence ? (
+          <Text><Text color="success">ϕ </Text><Text weight="bold">{period.apiSpendLabel}</Text> · {period.totalTokensLabel} tokens</Text>
+        ) : (
+          <>
+            <Text><Text weight="bold">{period.totalTokensLabel}</Text> tokens</Text>
+            <Text><Text weight="bold">{period.apiSpendLabel}</Text> API spend</Text>
+          </>
+        )}
       </Box>
     )
   }
