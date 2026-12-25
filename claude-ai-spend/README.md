@@ -41,7 +41,7 @@ A plugin has no Node.js of its own, so this one starts yours, without a shell:
 | `node <plugin folder>/engine/ai-spend.mjs` | To read the logs and reach Fluence. The word after it is one of `report`, `join`, `resume`, `leave`, `share` and `open` |
 | `open`, `xdg-open` or `rundll32` | To open a page in your browser, only after you press **Join**, a **Share** button or a link |
 
-The hook at the end of a turn only starts a refresh. The conversation is not passed on.
+Its hooks answer `/ai-spend`, draw the pane and the line under the prompt, and start a refresh when a session starts or a turn ends. They take nothing from the conversation.
 
 ## What leaves your computer
 
