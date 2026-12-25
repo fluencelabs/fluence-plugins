@@ -41,8 +41,8 @@ Provide one or both API keys in the Claude plugin settings:
 
 - Documentation: <https://fluence.dev/docs/build_with_ai/mcp>
 - Support: <https://github.com/fluencelabs/fluence-plugins/issues>
-- Privacy Policy: <https://fluence.network/privacy-policy>
-- Terms of Use: <https://fluence.network/terms-of-use>
+- Privacy Policy: <https://console.fluence.ai/files/FLUENCE_PRIVACY_POLICY.pdf>
+- Terms of Service: <https://console.fluence.ai/files/FLUENCE_TERMS_OF_SERVICE.pdf>
 
 ## License
 
