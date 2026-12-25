@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, RenderElement } from 'claude-code'
+import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
-import type { AiSpendData, AiSpendSnapshot, AiSpendUi } from '../types/index.d.ts'
+import type { AiSpendData, AiSpendSnapshot, AiSpendUi } from './figures'
 import { card, PERIODS, plainText, type ShareTarget, type TerminalDays } from './card'
 import { readsEveryLog } from './node-version'
 
@@ -318,11 +318,9 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const held = await read($, data)
     const showLine = await statusLineEnabled($)
-    let activity: ((props: TerminalDays) => RenderElement) | undefined
-    if (e.surface === 'terminal') {
-      const { Client } = $.ui.resolve(e)
-      activity = props => <Client key="activity" module="./activity.tsx" width="100%" height={8} props={props} />
-    }
+    let activity: ((props: TerminalDays) => RenderChildren) | undefined
+    // The directory reads the module's path only from this form.
+    if (e.surface === 'terminal') activity = props => h('Client', { key: 'activity', module: './activity.tsx', width: '100%', height: 8, props })
     return card(
       {
         surface: e.surface,

@@ -1,6 +1,6 @@
 import type { Elements, RenderChildren, RenderElement, RenderSurface, UiPressArgument } from 'claude-code'
 
-import type { AiSpendData, AiSpendDay, AiSpendPeriod, AiSpendPeriodKey, AiSpendRow, AiSpendSnapshot, AiSpendUi } from '../types/index.d.ts'
+import type { AiSpendData, AiSpendDay, AiSpendPeriod, AiSpendPeriodKey, AiSpendRow, AiSpendSnapshot, AiSpendUi } from './figures'
 import { dayColor, familyColor } from './palette'
 import { NODE_NEEDED } from './node-version'
 import { activitySvg } from './picture'
@@ -39,7 +39,7 @@ type Site = {
   isToday: boolean
   statusLine?: boolean
   /** Daily activity where a file of its own draws it: in the terminal. */
-  activity?: (props: TerminalDays) => RenderElement
+  activity?: (props: TerminalDays) => RenderChildren
 }
 
 export type TerminalDays = { selected: number; days: { text: string; color: string }[] }
