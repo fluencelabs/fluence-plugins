@@ -1,8 +1,8 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, RenderElement } from 'claude-code'
 
-import type { AiSpendData, AiSpendSnapshot, AiSpendUi } from '../types/index'
-import { card, PERIODS, plainText, type ShareTarget } from './card'
+import type { AiSpendData, AiSpendSnapshot, AiSpendUi } from '../types/index.d.ts'
+import { card, PERIODS, plainText, type ShareTarget, type TerminalDays } from './card'
 import { readsEveryLog } from './node-version'
 
 const PANE = 'ai-spend'
@@ -225,9 +225,9 @@ async function share($: EngineInterface, target: ShareTarget, from: { surface: '
   const [{ snapshot }, { period }] = [await read($, data), await read($, ui)]
   if (!snapshot) return
   await update($, ui, held => ({ ...held, share: 'busy' as const, link: null }))
-  const settle = async (share: AiSpendUi['share'], link: AiSpendUi['link'], ms: number) => {
-    await update($, ui, held => ({ ...held, share, link }))
-    if (share !== 'idle') $.clock.after(ms, () => update($, ui, held => (held.share === share ? { ...held, share: 'idle' as const } : held)))
+  const settle = async (outcome: AiSpendUi['share'], link: AiSpendUi['link'], ms: number) => {
+    await update($, ui, held => ({ ...held, share: outcome, link }))
+    if (outcome !== 'idle') $.clock.after(ms, () => update($, ui, held => (held.share === outcome ? { ...held, share: 'idle' as const } : held)))
   }
   try {
     const theme = (await isDark($)) ? 'dark' : 'light'
@@ -318,6 +318,11 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const held = await read($, data)
     const showLine = await statusLineEnabled($)
+    let activity: ((props: TerminalDays) => RenderElement) | undefined
+    if (e.surface === 'terminal') {
+      const { Client } = $.ui.resolve(e)
+      activity = props => <Client key="activity" module="./activity.tsx" width="100%" height={8} props={props} />
+    }
     return card(
       {
         surface: e.surface,
@@ -327,6 +332,7 @@ export const register: Register = (on, options) => {
         isWidget: e.props.placement === 'widget',
         isToday: held.snapshot !== null && await isToday($, held.snapshot),
         statusLine: showLine,
+        activity,
       },
       held,
       await read($, ui),

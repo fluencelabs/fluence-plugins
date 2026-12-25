@@ -26,7 +26,7 @@
     },
     {
       "name": "fluence-ai-spend",
-      "displayName": "AI Spend",
+      "displayName": "Fluence AI Spend",
       "description": "Tokens and dollars your coding agents used, in a pane beside the chat.",
       "author": {
         "name": "Fluence Labs",

@@ -1,6 +1,6 @@
 {
   "name": "fluence-ai-spend",
-  "displayName": "AI Spend",
+  "displayName": "Fluence AI Spend",
   "version": "0.2.0",
   "description": "Tokens and dollars your coding agents used, in a pane beside the chat.",
   "author": {

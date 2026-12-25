@@ -1,6 +1,6 @@
 import type { Elements, RenderChildren, RenderElement, RenderSurface, UiPressArgument } from 'claude-code'
 
-import type { AiSpendData, AiSpendDay, AiSpendPeriod, AiSpendPeriodKey, AiSpendRow, AiSpendSnapshot, AiSpendUi } from '../types/index'
+import type { AiSpendData, AiSpendDay, AiSpendPeriod, AiSpendPeriodKey, AiSpendRow, AiSpendSnapshot, AiSpendUi } from '../types/index.d.ts'
 import { dayColor, familyColor } from './palette'
 import { NODE_NEEDED } from './node-version'
 import { activitySvg } from './picture'
@@ -38,7 +38,11 @@ type Site = {
   isWidget: boolean
   isToday: boolean
   statusLine?: boolean
+  /** Daily activity where a file of its own draws it: in the terminal. */
+  activity?: (props: TerminalDays) => RenderElement
 }
+
+export type TerminalDays = { selected: number; days: { text: string; color: string }[] }
 
 type Drawn = Site & { hasNotice: boolean }
 
@@ -135,7 +139,7 @@ function activity(site: Site, days: readonly AiSpendDay[], selected: number): Re
   const families = [...new Set(days.flatMap(day => (day.family && day.level > 0 ? [day.family] : [])))].sort()
   return (
     <Box flexDirection="column">
-      {site.surface === 'terminal' ? terminalDays(site.table as Elements['terminal'], site.isDark, days, selected) : (
+      {site.activity ? site.activity({ selected, days: days.map(day => ({ text: day.text, color: dayColor(day.family, day.level, site.isDark) })) }) : (
         <Box flexDirection="column" gap="xs">
           <Box justifyContent="space-between" columnGap={2}>
             <Text weight="semibold">Daily activity</Text>
@@ -150,19 +154,6 @@ function activity(site: Site, days: readonly AiSpendDay[], selected: number): Re
         ))}
       </Box>
     </Box>
-  )
-}
-
-function terminalDays(table: Elements['terminal'], isDark: boolean, days: readonly AiSpendDay[], selected: number): RenderElement {
-  const { Client } = table
-  return (
-    <Client
-      key="activity"
-      module="./activity.tsx"
-      width="100%"
-      height={8}
-      props={{ selected, days: days.map(day => ({ text: day.text, color: dayColor(day.family, day.level, isDark) })) }}
-    />
   )
 }
 
