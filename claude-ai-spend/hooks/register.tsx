@@ -1,15 +1,15 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { AiSpendData, AiSpendSnapshot, AiSpendUi } from '../types'
+import type { AiSpendData, AiSpendSnapshot, AiSpendUi } from '../types/index'
 import { card, PERIODS, plainText, type ShareTarget } from './card'
-import { ask, engine, isOffline, NoNode } from './engine'
+import { readsEveryLog } from './node-version'
 
 const PANE = 'ai-spend'
 const DATA: AiSpendData = { snapshot: null, problem: null }
 const UI: AiSpendUi = { period: '30d', share: 'idle', join: 'idle', link: null }
-const data = atom({ plugin: 'ai-spend', key: 'data' } as const, DATA, { shape: 'data-1' })
-const ui = atom({ plugin: 'ai-spend', key: 'ui' } as const, UI, { shape: 'ui-1' })
+const data = atom({ plugin: 'fluence-ai-spend', key: 'data' } as const, DATA, { shape: 'data-1' })
+const ui = atom({ plugin: 'fluence-ai-spend', key: 'ui' } as const, UI, { shape: 'ui-1' })
 
 /** The last figures, shared by every session and kept for the next one. */
 const SNAPSHOT = 'snapshot-1'
@@ -24,6 +24,73 @@ const OPEN_MS = 45_000
 const TURN_MS = 5 * 60_000
 
 const OFFLINE = 'No connection. Try again'
+
+/** The key the person typed into the plugin's settings, if any. */
+let apiKey = ''
+
+/*
+  The engine runs in a process of its own, with the person's Node: a hooks module has none, and Claude Code's native
+  build offers none either. The directory reads calls on `$` only in the file that declares the hooks, so they stay here.
+*/
+
+class NoNode extends Error {}
+/** Fluence could not be reached. */
+class NoConnection extends Error {}
+const isOffline = (error: unknown) => error instanceof NoConnection
+
+let found: string | undefined
+
+async function isGoodNode($: EngineInterface, path: string): Promise<boolean> {
+  const answer = await $.process.run([path, '--version']).catch(() => null)
+  return answer?.exitCode === 0 && readsEveryLog(answer.stdout)
+}
+
+/** Where Node lives when the app that started Claude Code did not read the shell's profile. */
+async function otherNodes($: EngineInterface): Promise<string[]> {
+  const paths = ['/opt/homebrew/bin/node', '/usr/local/bin/node', '/home/linuxbrew/.linuxbrew/bin/node']
+  const home = await $.env.get('HOME')
+  if (!home) return paths
+  paths.unshift(`${home}/.volta/bin/node`, `${home}/.local/share/mise/shims/node`, `${home}/.asdf/shims/node`)
+  const managers = [
+    [`${home}/.nvm/versions/node`, 'bin/node'],
+    [`${home}/.local/share/fnm/node-versions`, 'installation/bin/node'],
+    [`${home}/Library/Application Support/fnm/node-versions`, 'installation/bin/node'],
+  ] as const
+  for (const [folder, file] of managers) {
+    const versions = await $.fs.list(folder).catch(() => [])
+    for (const { name } of versions) if (readsEveryLog(name)) paths.push(`${folder}/${name}/${file}`)
+  }
+  return paths
+}
+
+async function node($: EngineInterface): Promise<string> {
+  if (found) return found
+  if (await isGoodNode($, 'node')) return (found = 'node')
+  for (const path of await otherNodes($)) if (await isGoodNode($, path)) return (found = path)
+  throw new NoNode()
+}
+
+/** Runs one command of the engine's process and hands back each line it answers. */
+async function* engine($: EngineInterface, command: string, input: object = {}): AsyncGenerator<unknown> {
+  const program = await node($)
+  const child = $.process.spawn({ argv: [program, `${$.plugin.root}/engine/ai-spend.mjs`, command], input: JSON.stringify(input) })
+  let rest = ''
+  for await (const { stream, text } of child) {
+    if (stream !== 'stdout') continue
+    const lines = (rest + text).split('\n')
+    rest = lines.pop()!
+    for (const line of lines) yield JSON.parse(line)
+  }
+  const { code } = await child.result
+  if (code === 2) throw new NoConnection(`ai-spend ${command}: no connection`)
+  if (code !== 0) throw new Error(`ai-spend ${command} ended with ${code}`)
+}
+
+/** The one line a command of the engine answers. */
+async function ask($: EngineInterface, command: string, input: object = {}): Promise<unknown> {
+  for await (const line of engine($, command, input)) return line
+  throw new Error(`ai-spend ${command} answered nothing`)
+}
 
 type Lease = { until: number }
 type Widgets = { statusLine?: boolean }
@@ -84,7 +151,8 @@ async function load($: EngineInterface, maxAge: number, force: boolean): Promise
     if (isFree && (await $.store.set(LEASE, { until: now + LEASE_MS }, { ifVersion: lease.version })).isSet) {
       const renew = $.clock.every(LEASE_MS / 3, async () => $.store.set(LEASE, { until: (await $.clock.now()) + LEASE_MS }))
       try {
-        const snapshot = await ask<AiSpendSnapshot>($, 'report', { force, acceptMissingAccount: !last || last.isLocalOnly, ranking: stored?.ranking })
+        const answer = await ask($, 'report', { ...(apiKey ? { apiKey } : {}), force, acceptMissingAccount: !last || last.isLocalOnly, ranking: stored?.ranking })
+        const snapshot = answer as AiSpendSnapshot
         await $.store.set(SNAPSHOT, snapshot)
         await show($, snapshot)
         return
@@ -142,7 +210,8 @@ async function resume($: EngineInterface): Promise<void> {
 }
 
 async function leave($: EngineInterface): Promise<string> {
-  const { left } = await ask<{ left: boolean }>($, 'leave')
+  const answer = await ask($, 'leave')
+  const { left } = answer as { left: boolean }
   // The place goes at once, from the figures other sessions take too; the refresh brings the one these tokens would take.
   const gone = (held: AiSpendSnapshot): AiSpendSnapshot => ({ ...held, ranking: { state: 'closed' } })
   const stored = (await $.store.get(SNAPSHOT)) as AiSpendSnapshot | undefined
@@ -161,9 +230,9 @@ async function share($: EngineInterface, target: ShareTarget, from: { surface: '
     if (share !== 'idle') $.clock.after(ms, () => update($, ui, held => (held.share === share ? { ...held, share: 'idle' as const } : held)))
   }
   try {
-    const { url, opened } = await ask<{ url: string; opened: boolean }>($, 'share', {
-      card: snapshot.cards[(await isDark($)) ? 'dark' : 'light'][period], target, open: from.surface !== 'mobile',
-    })
+    const theme = (await isDark($)) ? 'dark' : 'light'
+    const answer = await ask($, 'share', { card: snapshot.cards[theme][period], target, open: from.surface !== 'mobile' })
+    const { url, opened } = answer as { url: string; opened: boolean }
     if (target === 'copy') {
       const { isCopied } = await $.ui.copy({ text: url, surface: from.surface })
       await settle(isCopied ? 'copied' : 'idle', isCopied ? null : { label: url, url }, 1_300)
@@ -177,7 +246,8 @@ async function share($: EngineInterface, target: ShareTarget, from: { surface: '
 
 /** Opens a page in the browser of this machine, or leaves its address in the pane. */
 async function open($: EngineInterface, label: string, url: string): Promise<void> {
-  const { opened } = await ask<{ opened: boolean }>($, 'open', { url }).catch(() => ({ opened: false }))
+  const answer = await ask($, 'open', { url }).catch(() => ({ opened: false }))
+  const { opened } = answer as { opened: boolean }
   await update($, ui, held => ({ ...held, link: opened ? null : { label, url } }))
 }
 
@@ -186,7 +256,9 @@ async function isDark($: EngineInterface): Promise<boolean> {
   return !String(theme ?? '').includes('light')
 }
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
+  apiKey = String(options?.fluence_api_key ?? '').trim()
+
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'ai-spend',

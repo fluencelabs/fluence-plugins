@@ -70,6 +70,6 @@ export type AiSpendUi = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'ai-spend': { data: Shaped<AiSpendData>; ui: Shaped<AiSpendUi> }
+    'fluence-ai-spend': { data: Shaped<AiSpendData>; ui: Shaped<AiSpendUi> }
   }
 }

@@ -1,6 +1,6 @@
 import type { Elements, RenderChildren, RenderElement, RenderSurface, UiPressArgument } from 'claude-code'
 
-import type { AiSpendData, AiSpendDay, AiSpendPeriod, AiSpendPeriodKey, AiSpendRow, AiSpendSnapshot, AiSpendUi } from '../types'
+import type { AiSpendData, AiSpendDay, AiSpendPeriod, AiSpendPeriodKey, AiSpendRow, AiSpendSnapshot, AiSpendUi } from '../types/index'
 import { dayColor, familyColor } from './palette'
 import { NODE_NEEDED } from './node-version'
 import { activitySvg } from './picture'
@@ -135,7 +135,7 @@ function activity(site: Site, days: readonly AiSpendDay[], selected: number): Re
   const families = [...new Set(days.flatMap(day => (day.family && day.level > 0 ? [day.family] : [])))].sort()
   return (
     <Box flexDirection="column">
-      {site.surface === 'terminal' ? terminalDays(site, days, selected) : (
+      {site.surface === 'terminal' ? terminalDays(site.table as Elements['terminal'], site.isDark, days, selected) : (
         <Box flexDirection="column" gap="xs">
           <Box justifyContent="space-between" columnGap={2}>
             <Text weight="semibold">Daily activity</Text>
@@ -153,15 +153,15 @@ function activity(site: Site, days: readonly AiSpendDay[], selected: number): Re
   )
 }
 
-function terminalDays(site: Site, days: readonly AiSpendDay[], selected: number): RenderElement {
-  const { Client } = site.table as Elements['terminal']
+function terminalDays(table: Elements['terminal'], isDark: boolean, days: readonly AiSpendDay[], selected: number): RenderElement {
+  const { Client } = table
   return (
     <Client
       key="activity"
       module="./activity.tsx"
       width="100%"
       height={8}
-      props={{ selected, days: days.map(day => ({ text: day.text, color: dayColor(day.family, day.level, site.isDark) })) }}
+      props={{ selected, days: days.map(day => ({ text: day.text, color: dayColor(day.family, day.level, isDark) })) }}
     />
   )
 }
