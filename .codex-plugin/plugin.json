@@ -32,8 +32,8 @@
       "Write"
     ],
     "websiteURL": "https://fluence.network",
-    "privacyPolicyURL": "https://fluence.network/privacy-policy",
-    "termsOfServiceURL": "https://fluence.network/terms-of-use",
+    "privacyPolicyURL": "https://console.fluence.ai/files/FLUENCE_PRIVACY_POLICY.pdf",
+    "termsOfServiceURL": "https://console.fluence.ai/files/FLUENCE_TERMS_OF_SERVICE.pdf",
     "defaultPrompt": [
       "List available GPU Cloud offers with at least 48 GiB VRAM",
       "List my running Fluence VMs and Cloud Agents",
