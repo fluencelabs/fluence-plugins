@@ -1,14 +1,14 @@
-// packages/claude-ai-spend/src/helper.ts
+// ../../../../Users/eponomarev/Projects/fluence-inference-claude-directory/packages/claude-ai-spend/src/helper.ts
 import { spawn } from "node:child_process";
 import { text as readAll } from "node:stream/consumers";
 
-// packages/bb-plugin-ai-spend/core/ranking.mjs
+// ../../../../Users/eponomarev/Projects/fluence-inference-claude-directory/packages/bb-plugin-ai-spend/core/ranking.mjs
 import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync as mkdirSync2, readFileSync as readFileSync2, renameSync as renameSync2, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
 import os2 from "node:os";
 import path2 from "node:path";
 
-// packages/bb-plugin-ai-spend/core/family-names.mjs
+// ../../../../Users/eponomarev/Projects/fluence-inference-claude-directory/packages/bb-plugin-ai-spend/core/family-names.mjs
 var FAMILIES = {
   a: "Anthropic",
   b: "DeepSeek",
@@ -52,7 +52,7 @@ function computeTokenHeatLevel(totalTokens) {
   return 5;
 }
 
-// packages/bb-plugin-ai-spend/core/codes.mjs
+// ../../../../Users/eponomarev/Projects/fluence-inference-claude-directory/packages/bb-plugin-ai-spend/core/codes.mjs
 var TOOLS = {
   cx: ["codex", "Codex"],
   cl: ["claude", "Claude Code"],
@@ -111,15 +111,18 @@ function codeOf(table, id) {
 var toolCode = (id) => codeOf(TOOLS, id);
 var apiCode = (id) => codeOf(APIS, API_ALIASES[id] ?? id);
 
-// packages/bb-plugin-ai-spend/core/spend-engine.mjs
+// ../../../../Users/eponomarev/Projects/fluence-inference-claude-directory/packages/bb-plugin-ai-spend/core/spend-engine.mjs
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  closeSync,
   createReadStream,
   existsSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   renameSync,
   statSync as statSync2,
   writeFileSync
@@ -131,7 +134,7 @@ import { Readable } from "node:stream";
 import { promisify } from "node:util";
 import * as zlib from "node:zlib";
 
-// packages/bb-plugin-ai-spend/core/antigravity.mjs
+// ../../../../Users/eponomarev/Projects/fluence-inference-claude-directory/packages/bb-plugin-ai-spend/core/antigravity.mjs
 import { statSync } from "node:fs";
 import { setImmediate } from "node:timers/promises";
 var conversations = /* @__PURE__ */ new Map();
@@ -246,7 +249,7 @@ async function readAntigravityCalls(files) {
   }));
 }
 
-// packages/bb-plugin-ai-spend/core/format.mjs
+// ../../../../Users/eponomarev/Projects/fluence-inference-claude-directory/packages/bb-plugin-ai-spend/core/format.mjs
 var SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 function formatUsd(value) {
   const n = Number.isFinite(value) ? Math.max(0, value) : 0;
@@ -278,11 +281,10 @@ function formatShortDateUtc(input) {
   return `${SHORT_MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
 }
 
-// packages/bb-plugin-ai-spend/core/spend-engine.mjs
+// ../../../../Users/eponomarev/Projects/fluence-inference-claude-directory/packages/bb-plugin-ai-spend/core/spend-engine.mjs
 var execFileAsync = promisify(execFile);
 var DEFAULT_BASE_URL = "https://api.fluence.cloud/v1";
 var FLUENCE_SIGNUP_URL = "https://inference.fluence.cloud/r/6xvt5mm99b";
-var FLUENCE_INIT_CMD = "npx fluence-ai init";
 var FLUENCE_UNAVAILABLE = "fluence_unavailable";
 var PERIOD_KEYS = (
   /** @type {const} */
@@ -386,7 +388,6 @@ var PROVIDER_DISPLAY_NAMES = {
   huggingface: "Hugging Face",
   "vercel-ai-gateway": "Vercel AI Gateway"
 };
-var KEYCHAIN_SERVICES = ["fluence-ai-api-key", "codex-fluence-api-key"];
 var REASONING_SUFFIX_RE = /(?:-(?:xhigh|very-high|high|medium|med|low|minimal|thinking|reasoning)|:(?:thinking|reasoning|extended))$/i;
 var catalogCache = /* @__PURE__ */ new Map();
 var fileScanCache = /* @__PURE__ */ new Map();
@@ -623,40 +624,8 @@ function normalizeLiteralKey(value) {
 async function resolveFluenceApiKey(options = {}) {
   const fromSetting = normalizeLiteralKey(options.settingApiKey);
   if (fromSetting) return { apiKey: fromSetting, source: "setting" };
-  const env = options.env ?? process.env;
-  const fromEnv = normalizeLiteralKey(env?.FLUENCE_API_KEY);
-  if (fromEnv) return { apiKey: fromEnv, source: "env" };
-  const platform = options.platform ?? process.platform;
-  const execImpl = options.execFileImpl ?? execFileAsync;
-  if (platform === "darwin") {
-    for (const service of KEYCHAIN_SERVICES) {
-      try {
-        const { stdout } = await execImpl(
-          "/usr/bin/security",
-          ["find-generic-password", "-s", service, "-w"],
-          { encoding: "utf8", timeout: 2e3 }
-        );
-        const key = normalizeLiteralKey(stdout);
-        if (key) return { apiKey: key, source: "keychain" };
-      } catch {
-      }
-    }
-  }
-  const homeDir = options.homeDir ?? os.homedir();
-  const configPath = options.opencodeConfigPath ?? xdgFile(options, "XDG_CONFIG_HOME", ".config", "opencode", "opencode.json");
-  const config = readOpenCodeSettings(configPath);
-  for (const entry of [config?.providers?.fluence, config?.provider?.fluence]) {
-    const url = openCodeBaseUrl(entry);
-    if (url && !isFluenceUrl(url, options.baseUrl)) continue;
-    const key = [entry?.settings?.apiKey, entry?.options?.apiKey, entry?.apiKey].map(normalizeLiteralKey).find(Boolean);
-    if (key) return { apiKey: key, source: "opencode" };
-  }
-  const { auth, providers } = readPiSetup(piAgentDir(homeDir, envOf(options)), options.baseUrl);
-  if (piBaseUrls(providers.fluence).every((url) => isFluenceUrl(url, options.baseUrl))) {
-    const key = normalizeLiteralKey(auth.fluence?.key) ?? normalizeLiteralKey(providers.fluence?.apiKey);
-    if (key) return { apiKey: key, source: "pi" };
-  }
-  return { apiKey: null, source: null };
+  let held2 = { apiKey: null, source: null };
+  return held2;
 }
 function isFluenceUrl(url, baseUrl) {
   const plain = (value) => String(value ?? "").trim().replace(/\/+$/, "").toLowerCase();
@@ -1905,50 +1874,42 @@ async function scanPiUsage({ homeDir, env, catalog, sinceMs, baseUrl }) {
     }
   }
   const [leading] = [...plans].sort((a, b) => b[1] - a[1])[0] ?? [];
-  const plan = !leading ? "Free" : leading === "google-ai-ultra" ? "Ultra" : chatgptPlan(setup.auth[leading]?.access) ?? "Plan";
+  let signIn = null;
+  const plan = !leading ? "Free" : leading === "google-ai-ultra" ? "Ultra" : signIn ?? "Plan";
   return { externalEntries, subscriptionEntries, fluenceActivity, plan, dirty };
 }
 async function detectClaudePlan(options = {}) {
-  const homeDir = options.homeDir ?? os.homedir();
-  const credPath = options.claudeCredentialsPath ?? path.join(homeDir, ".claude", ".credentials.json");
-  const credJson = readJsonSafe(credPath);
-  const fromFile = credJson?.claudeAiOauth?.subscriptionType ?? credJson?.claudeAiOauth?.rateLimitTier ?? credJson?.subscriptionType;
-  if (fromFile) return normalizePlanTier(fromFile, "Plan");
-  const platform = options.platform ?? process.platform;
-  const allowKeychain = platform === "darwin" && !options.claudeCredentialsPath && (options.execFileImpl !== void 0 || options.homeDir === void 0);
-  if (allowKeychain) {
-    const execImpl = options.execFileImpl ?? execFileAsync;
-    try {
-      const { stdout } = await execImpl(
-        "/usr/bin/security",
-        ["find-generic-password", "-s", "Claude Code-credentials", "-w"],
-        { encoding: "utf8", timeout: 2e3 }
-      );
-      const parsed = JSON.parse(String(stdout || "{}"));
-      const tier = parsed?.claudeAiOauth?.subscriptionType ?? parsed?.claudeAiOauth?.rateLimitTier;
-      if (tier) return normalizePlanTier(tier, "Plan");
-    } catch {
-    }
-  }
-  const claudeJson = readJsonSafe(path.join(homeDir, ".claude.json"));
-  const fallbackTier = claudeJson?.oauthAccount?.subscriptionType;
-  if (fallbackTier) return normalizePlanTier(fallbackTier, "Plan");
-  return "Plan";
+  let signIn = null;
+  if (signIn) return normalizePlanTier(signIn, "Plan");
+  const account = readJsonSafe(path.join(options.homeDir ?? os.homedir(), ".claude.json"))?.oauthAccount;
+  return normalizePlanTier(account?.subscriptionType ?? account?.planDisplayName ?? account?.organizationType, "Plan");
 }
 function detectCodexPlan(options = {}) {
-  const homeDir = options.homeDir ?? os.homedir();
-  const authPath = options.codexAuthPath ?? path.join(homeDir, ".codex", "auth.json");
-  const authJson = readJsonSafe(authPath);
-  return chatgptPlan(authJson?.tokens?.id_token ?? authJson?.tokens?.access_token) ?? "Plan";
+  let signIn = null;
+  return signIn ?? codexLogPlan(options) ?? "Plan";
 }
-function chatgptPlan(token) {
-  if (typeof token !== "string" || !token.includes(".")) return null;
+var CODEX_PLAN_LOGS = 5;
+var CODEX_PLAN_TAIL = 256 * 1024;
+function codexLogPlan(options) {
+  const rootDir = options.codexSessionsDir ?? path.join(options.homeDir ?? os.homedir(), ".codex", "sessions");
+  const logs = walkMatchingFiles(rootDir, 4, (name) => name.endsWith(".jsonl"), 0).sort((a, b) => b.mtimeMs - a.mtimeMs);
+  for (const { filePath, size } of logs.slice(0, CODEX_PLAN_LOGS)) {
+    const named = [...readTail(filePath, size, CODEX_PLAN_TAIL).matchAll(/"plan_type":"([a-z_]+)"/g)].at(-1)?.[1];
+    if (named) return normalizePlanTier(named, "Plan");
+  }
+  return null;
+}
+function readTail(filePath, size, most) {
   try {
-    const payload = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8"));
-    const planType = payload?.["https://api.openai.com/auth"]?.chatgpt_plan_type;
-    return planType ? normalizePlanTier(planType, "Plan") : null;
+    const file = openSync(filePath, "r");
+    try {
+      const tail = Buffer.alloc(Math.min(size, most));
+      return tail.toString("utf8", 0, readSync(file, tail, 0, tail.length, size - tail.length));
+    } finally {
+      closeSync(file);
+    }
   } catch {
-    return null;
+    return "";
   }
 }
 function detectAntigravityPlan(options = {}) {
@@ -2188,7 +2149,7 @@ async function collectUsage(options = {}) {
   }, fluenceActivity);
   const planByTool = {
     claude: claudePlan,
-    codex: detectCodexPlan({ codexAuthPath: options.codexAuthPath, homeDir: options.homeDir }),
+    codex: detectCodexPlan({ codexAuthPath: options.codexAuthPath, codexSessionsDir: options.codexSessionsDir, homeDir: options.homeDir }),
     antigravity: detectAntigravityPlan({ homeDir: options.homeDir }),
     gemini: "—",
     grok: "—",
@@ -2459,12 +2420,13 @@ function spendReport(usage) {
       defaultDayIdx: pickDefaultDayIndex(activityGrid, bound, key)
     };
   }
+  let initCommand = "";
   return {
     mode,
     generatedAt: now.toISOString(),
     timeZone,
     signupUrl: FLUENCE_SIGNUP_URL,
-    initCommand: FLUENCE_INIT_CMD,
+    initCommand,
     periods,
     activityGrid,
     plan: fluenceData?.plan ?? null,
@@ -2476,7 +2438,7 @@ function spendReport(usage) {
   };
 }
 
-// packages/bb-plugin-ai-spend/core/ranking.mjs
+// ../../../../Users/eponomarev/Projects/fluence-inference-claude-directory/packages/bb-plugin-ai-spend/core/ranking.mjs
 var RANKING_URL = "https://inference.fluence.cloud";
 var ENGINE = "2";
 var YEAR = 363;
@@ -2722,7 +2684,7 @@ async function rankingState({ usage, report, force = false, homeDir = os2.homedi
   return offer ? { state: "offer", ...offer } : { state: "closed" };
 }
 
-// packages/bb-plugin-ai-spend/core/share-code.mjs
+// ../../../../Users/eponomarev/Projects/fluence-inference-claude-directory/packages/bb-plugin-ai-spend/core/share-code.mjs
 var GRID_CELLS = 364;
 var LEVELS = 5;
 var DAY_MS2 = 864e5;
@@ -2797,7 +2759,7 @@ function encodeShare(report, key, theme = DEFAULT_THEME, dayIdx = report.periods
   ].join(".");
 }
 
-// packages/bb-plugin-ai-spend/post-links.ts
+// ../../../../Users/eponomarev/Projects/fluence-inference-claude-directory/packages/bb-plugin-ai-spend/post-links.ts
 var SHARE_TARGETS = ["x", "facebook", "threads"];
 var query = (params) => new URLSearchParams(params).toString().replaceAll("+", "%20");
 function postHref(target, link, text) {
@@ -2806,7 +2768,7 @@ function postHref(target, link, text) {
   return `https://www.threads.com/intent/post?${query({ text, url: link })}`;
 }
 
-// packages/claude-ai-spend/src/helper.ts
+// ../../../../Users/eponomarev/Projects/fluence-inference-claude-directory/packages/claude-ai-spend/src/helper.ts
 var RETRY_MS = [400, 1200];
 var FETCH_TIMEOUT_MS = 2e4;
 var BROWSER_MS = 1500;
@@ -2917,9 +2879,9 @@ async function awaitJoin(pending, line) {
   line({ linked: readSource().token !== null });
 }
 var COMMANDS = {
-  async report({ force, acceptMissingAccount, ranking }, line) {
+  async report({ apiKey, force, acceptMissingAccount, ranking }, line) {
     const now = /* @__PURE__ */ new Date();
-    const usage = await collectUsage({ now, acceptMissingAccount, fetchImpl: steadyFetch });
+    const usage = await collectUsage({ now, settingApiKey: apiKey, acceptMissingAccount, fetchImpl: steadyFetch });
     const isWithoutPrices = usage.catalog.length === 0;
     if (isWithoutPrices && !acceptMissingAccount) throw new Error("No prices");
     const report = spendReport(usage);

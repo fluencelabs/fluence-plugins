@@ -19,7 +19,7 @@ bb plugin install 'git:https://github.com/fluencelabs/fluence-plugins.git@^0.1.0
 
 ```
 /plugin marketplace add fluencelabs/fluence-plugins
-/plugin install ai-spend@fluence
+/plugin install fluence-ai-spend@fluence
 ```
 
 [Commands and data access](claude-ai-spend/README.md)

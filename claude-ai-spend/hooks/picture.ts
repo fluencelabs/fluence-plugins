@@ -1,4 +1,4 @@
-import type { AiSpendDay } from '../types'
+import type { AiSpendDay } from './figures'
 import { dayColor } from './palette'
 
 const SVG_CELL = 10
